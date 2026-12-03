@@ -36,6 +36,21 @@ Para atualizar os fundamentos, rode `node scripts/import-cvm.mjs dfp 2025`, `nod
 As posições usam preço médio ponderado por custo de compra, incluindo taxas. A carteira registra operações e proventos manuais e exibe separadamente ganhos em aberto e realizados.
 
 
+### Sincronização do mercado B3
+
+A migration `sync_b3_catalog` permite publicar um catálogo completo por data e fechamentos COTAHIST até D-1. A importação identifica cada ativo por ISIN, preserva seu ID ao renomear um ticker confirmado e arquiva ativos que deixam de constar do catálogo. Uma colisão entre ticker e ISIN interrompe a carga inteira para revisão. Ativos importados antes dessa sincronização só começam a ser arquivados depois que o catálogo os confirma ao menos uma vez.
+
+O importador aceita o CSV final `InstrumentsConsolidated` da B3 ou um catálogo JSON já normalizado de uma fonte autorizada. O CSV usa as categorias do mercado à vista para ações, units, BDRs, ETFs de ações e de índices estrangeiros, FIIs, FIAGROs e outros fundos. Fundos sem identificação suficiente ficam como “Outros fundos”. Para completar a cobertura, inclusive ETFs de renda fixa e classificação setorial, a fonte normalizada pode fornecer `{ session, listings: [{ symbol, isin, kind, name, sector?, cvm_id? }] }`. Use o código CVM para companhias e CNPJ formatado para fundos. Isso permite vincular os importadores de fundamentos onde houver correspondência confirmada.
+
+Os arquivos COTAHIST podem ser ZIP ou TXT. A importação valida o rodapé, filtra o mercado à vista e publica cada pregão em uma transação. O ativo sem negociação mantém a última data disponível. Os fechamentos são brutos. A variação é omitida quando muda o código de distribuição ou há evento corporativo incompatível. Forneça os arquivos anuais de um período para carregar dados de histórico; o gráfico consulta os 252 fechamentos mais recentes.
+
+```text
+node scripts/sync-b3.mjs --dry-run cadastro.csv cotacoes.zip
+node scripts/sync-b3.mjs cadastro.csv COTAHIST_A2025.ZIP COTAHIST_A2026.ZIP
+```
+
+Para agendar, configure as variáveis do repositório `SUPABASE_URL`, `B3_CATALOG_URL`, `B3_PRICES_URLS` e o segredo `SUPABASE_SECRET_KEY`. As URLs de preços ficam na mesma linha, separadas por espaço. A rotina roda de segunda a sábado às 7h17 de Brasília, processa um intervalo móvel recente e rejeita fontes com mais de sete dias. Configure `B3_HISTORY_URLS` e dispare a opção de histórico para a carga inicial. Forneça arquivos/URLs autorizados para automação e exibição no site. A rotina fica inativa sem as URLs e pode ser validada com arquivos locais sem gravar no banco.
+
 ### Interface e gráficos
 
 Os logos são carregados por ticker pelo CDN público `icons.brapi.dev`, documentado no campo `logourl` da [brapi](https://brapi.dev/docs/acoes). Não exige chave na interface; a cobertura depende do provedor. Imagens ausentes usam a sigla do ativo. O catálogo atual e as fontes de cotações não trazem logos.

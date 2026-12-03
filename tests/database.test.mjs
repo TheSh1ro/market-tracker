@@ -45,6 +45,12 @@ beforeAll(async () => {
       'utf8',
     ),
   )
+  await db.exec(
+    await readFile(
+      new URL('../supabase/migrations/20261203164804_sync_b3_catalog.sql', import.meta.url),
+      'utf8',
+    ),
+  )
   await db.query('insert into auth.users values ($1),($2)', [alice, bob])
   await db.query("insert into public.instruments(id,name,kind) values ($1,'Empresa','stock')", [
     asset,
@@ -115,4 +121,63 @@ describe('Banco de dados', () => {
     expect(Number(result.quantity)).toBe(10)
     expect(Number(result.cost)).toBe(550)
   })
+})
+
+it('sincroniza catálogo preservando a identidade e rejeita lote incompleto ou ticker ambíguo', async () => {
+  await db.exec('reset role')
+  const initial = Array.from({ length: 102 }, (_, index) => ({
+    symbol: index === 0 ? 'TEST3' : 'CAT' + index,
+    isin: 'BR' + String(index).padStart(10, '0'),
+    kind: 'stock',
+    name: 'Companhia ' + index,
+  }))
+  const sync = (day, rows) =>
+    db.query('select public.sync_b3_catalog($1,$2) as result', [day, JSON.stringify(rows)])
+  await db.exec('set role anon')
+  await expect(sync('2025-04-01', initial)).rejects.toThrow(/permission denied/)
+  await db.exec('reset role; set role service_role')
+  await sync('2025-04-01', initial)
+  const revised = initial
+    .slice(0, -1)
+    .map((row, index) => (index === 0 ? { ...row, symbol: 'NOVO3', sector: 'Energia' } : row))
+  const change = await sync('2025-04-02', revised)
+  expect(change.rows[0].result).toEqual({ listed: 101, archived: 1 })
+  await sync('2025-04-02', revised)
+  await expect(sync('2025-04-03', revised.slice(0, 30))).rejects.toThrow('Cadastro incompleto')
+  await expect(
+    sync(
+      '2025-04-03',
+      revised.map((row, index) => (index === 0 ? { ...row, isin: 'BR0000000500' } : row)),
+    ),
+  ).rejects.toThrow('ISIN divergente')
+  await db.exec('reset role; set role anon')
+  const { rows } = await db.query(
+    "select id, symbol, active, sector from public.market_assets where symbol in ('NOVO3', 'CAT101') order by symbol",
+  )
+  expect(rows[0]).toMatchObject({ symbol: 'CAT101', active: false })
+  expect(rows[1]).toEqual({ id: asset, symbol: 'NOVO3', active: true, sector: 'Energia' })
+
+  await db.exec('reset role; set role service_role')
+  const quotes = revised.slice(0, 20).map(({ isin }) => ({
+    isin,
+    close: 100,
+    volume: 150000,
+    distribution: '100',
+  }))
+  const prices = (date, batch) =>
+    db.query('select public.sync_b3_prices($1,$2)', [date, JSON.stringify(batch)])
+  await prices('2025-03-31', quotes)
+  await prices(
+    '2025-04-01',
+    quotes.map((row, i) => ({
+      ...row,
+      close: 105,
+      distribution: i === 1 ? '101' : row.distribution,
+    })),
+  )
+  const history = await db.query(`select d.close::int, d.previous_close::int, i.isin
+    from public.daily_prices d join public.instruments i on i.id = d.instrument_id
+    where d.session_date = '2025-04-01' and i.isin in ('BR0000000000','BR0000000001') order by i.isin`)
+  expect(history.rows.map(({ previous_close }) => previous_close)).toEqual([100, null])
+  await db.exec('reset role')
 })

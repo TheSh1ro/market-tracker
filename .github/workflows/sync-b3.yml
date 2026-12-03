@@ -1,0 +1,52 @@
+name: Sincronizar mercado B3
+
+on:
+  schedule:
+    - cron: '17 10 * * 1-6'
+  workflow_dispatch:
+    inputs:
+      history:
+        description: Importar também os arquivos históricos configurados
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: b3-production-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: vars.B3_CATALOG_URL != '' && vars.B3_PRICES_URLS != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      B3_CATALOG_URL: ${{ vars.B3_CATALOG_URL }}
+      B3_PRICES_URLS: ${{ vars.B3_PRICES_URLS }}
+      B3_HISTORY_URLS: ${{ vars.B3_HISTORY_URLS }}
+      IMPORT_HISTORY: ${{ inputs.history }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Validar e publicar os pregões
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r -a sources <<< "$B3_PRICES_URLS"
+          if [[ "$IMPORT_HISTORY" == "true" ]]; then
+            : "${B3_HISTORY_URLS:?Configure os arquivos históricos primeiro}"
+            read -r -a history_sources <<< "$B3_HISTORY_URLS"
+            sources=("${history_sources[@]}" "${sources[@]}")
+          else
+            export B3_PRICES_SINCE="$(TZ=America/Sao_Paulo date --date='10 days ago' +%F)"
+          fi
+          export B3_MIN_SESSION="$(TZ=America/Sao_Paulo date --date='7 days ago' +%F)"
+          node scripts/sync-b3.mjs "$B3_CATALOG_URL" "${sources[@]}"

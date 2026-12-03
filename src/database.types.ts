@@ -52,6 +52,7 @@ export type Database = {
         Row: {
           close: number
           collected_at: string
+          distribution_code: string | null
           instrument_id: string
           previous_close: number | null
           session_date: string
@@ -62,6 +63,7 @@ export type Database = {
         Insert: {
           close: number
           collected_at?: string
+          distribution_code?: string | null
           instrument_id: string
           previous_close?: number | null
           session_date: string
@@ -71,6 +73,7 @@ export type Database = {
         Update: {
           close?: number
           collected_at?: string
+          distribution_code?: string | null
           instrument_id?: string
           previous_close?: number | null
           session_date?: string
@@ -197,6 +200,7 @@ export type Database = {
         Row: {
           active: boolean
           benchmark: string | null
+          catalog_session: string | null
           currency: string
           exchange: string
           id: string
@@ -204,11 +208,13 @@ export type Database = {
           issuer_id: string | null
           kind: string
           name: string
+          sector: string | null
         }
         ComputedFields: never
         Insert: {
           active?: boolean
           benchmark?: string | null
+          catalog_session?: string | null
           currency?: string
           exchange?: string
           id?: string
@@ -216,10 +222,12 @@ export type Database = {
           issuer_id?: string | null
           kind: string
           name: string
+          sector?: string | null
         }
         Update: {
           active?: boolean
           benchmark?: string | null
+          catalog_session?: string | null
           currency?: string
           exchange?: string
           id?: string
@@ -227,6 +235,7 @@ export type Database = {
           issuer_id?: string | null
           kind?: string
           name?: string
+          sector?: string | null
         }
         Relationships: [
           {
@@ -386,6 +395,7 @@ export type Database = {
           issuer_id: string | null
           kind: string | null
           name: string | null
+          sector: string | null
           session_date: string | null
           source: string | null
           symbol: string | null
@@ -431,6 +441,14 @@ export type Database = {
           units: string
         }
         Returns: string
+      }
+      sync_b3_catalog: {
+        Args: { listings: Json; snapshot_day: string }
+        Returns: Json
+      }
+      sync_b3_prices: {
+        Args: { prices: Json; session_day: string }
+        Returns: number
       }
     }
     Enums: {

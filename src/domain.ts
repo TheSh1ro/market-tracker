@@ -1,11 +1,13 @@
 import { z } from 'zod'
 
-export const assetKinds = ['stock', 'unit', 'fii', 'etf', 'bdr'] as const
+export const assetKinds = ['stock', 'unit', 'fii', 'fiagro', 'etf', 'bdr', 'fund'] as const
 export type AssetKind = (typeof assetKinds)[number]
 export const kindLabels: Record<AssetKind, string> = {
   stock: 'Ação',
   unit: 'Unit',
   fii: 'FII',
+  fiagro: 'FIAGRO',
+  fund: 'Fundo listado',
   etf: 'ETF',
   bdr: 'BDR',
 }
@@ -23,6 +25,7 @@ export interface Asset {
   source: string | null
   is_latest_session: boolean | null
   benchmark: string | null
+  sector?: string | null
 }
 
 export const entryLabels = {

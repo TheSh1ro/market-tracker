@@ -24,11 +24,19 @@ export function filterAssets(assets: Asset[], query: string, kind: AssetKind | '
       .normalize('NFD')
       .replace(/\p{Diacritic}/gu, '')
   const needle = normalize(query.trim())
-  return assets.filter(
+  const matches = assets.filter(
     (asset) =>
       (kind === 'all' || asset.kind === kind) &&
       (!needle || normalize(asset.symbol + ' ' + asset.name).includes(needle)),
   )
+  if (!needle) return matches
+  const rank = (asset: Asset) => {
+    const ticker = normalize(asset.symbol)
+    if (ticker === needle) return 0
+    if (ticker.startsWith(needle)) return 1
+    return 2
+  }
+  return matches.sort((a, b) => rank(a) - rank(b) || a.symbol.localeCompare(b.symbol))
 }
 
 export async function listAssets() {

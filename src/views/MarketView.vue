@@ -22,6 +22,8 @@ const route = useRoute()
 const router = useRouter()
 const query = ref('')
 const category = ref<AssetKind | 'all'>('all')
+const sector = ref('')
+const order = ref<'ticker' | 'volume' | 'gain' | 'loss'>('ticker')
 const tab = ref<'high' | 'all' | 'pinned'>('all')
 const visibleCount = ref(20)
 const chartMode = ref<'intraday' | 'daily'>('intraday')
@@ -46,6 +48,8 @@ const categories: [AssetKind | 'all', string][] = [
   ['stock', 'Ações'],
   ['unit', 'Units'],
   ['fii', 'FIIs'],
+  ['fiagro', 'FIAGROs'],
+  ['fund', 'Outros fundos'],
   ['etf', 'ETFs'],
   ['bdr', 'BDRs'],
 ]
@@ -65,13 +69,30 @@ const latest = computed(() =>
     null,
   ),
 )
+const sectors = computed(() =>
+  [
+    ...new Set(
+      market.assets.flatMap((asset) => (asset.active && asset.sector ? [asset.sector] : [])),
+    ),
+  ].sort((a, b) => a.localeCompare(b, 'pt-BR')),
+)
 const results = computed(() => {
   const assets = filterAssets(market.assets, query.value, category.value)
-  if (tab.value === 'pinned') return assets.filter((asset) => market.pinned.includes(asset.id))
-  const active = assets.filter((asset) => asset.active)
-  if (query.value.trim() || tab.value === 'all')
-    return [...active].sort((a, b) => a.symbol.localeCompare(b.symbol))
-  return active
+    .filter((asset) => !sector.value || asset.sector === sector.value)
+    .filter((asset) => (tab.value === 'pinned' ? market.pinned.includes(asset.id) : asset.active))
+  if (tab.value !== 'high' || query.value.trim()) {
+    if (order.value === 'ticker') return assets
+    const metric = order.value === 'volume' ? 'volume' : 'change_pct'
+    const direction = order.value === 'loss' ? 1 : -1
+    return assets.sort((a, b) => {
+      const left = a.is_latest_session ? a[metric] : null
+      const right = b.is_latest_session ? b[metric] : null
+      if (left === null) return right === null ? 0 : 1
+      if (right === null) return -1
+      return direction * (left - right)
+    })
+  }
+  return assets
     .filter((asset) => asset.is_latest_session && (asset.change_pct ?? 0) > 0 && asset.volume !== 0)
     .sort((a, b) => (b.change_pct ?? 0) - (a.change_pct ?? 0) || a.symbol.localeCompare(b.symbol))
     .slice(0, 10)
@@ -82,7 +103,7 @@ const top = computed(() =>
     .sort((a, b) => (b.change_pct ?? 0) - (a.change_pct ?? 0) || a.symbol.localeCompare(b.symbol))
     .slice(0, 3),
 )
-watch([query, category, tab], () => {
+watch([query, category, tab, sector, order], () => {
   visibleCount.value = 20
 })
 onMounted(async () => {
@@ -140,7 +161,6 @@ watch(
       <div>
         <span class="eyebrow">B3 · BRASIL</span>
         <h1>Mercado brasileiro</h1>
-        <p class="muted">Ações, fundos e índices em um só lugar.</p>
       </div>
       <AssetSearch v-model="query" placeholder="Buscar por nome ou ticker" />
     </section>
@@ -180,9 +200,7 @@ watch(
       <div class="section-heading market-heading">
         <div>
           <h2>{{ query.trim() ? 'Resultados da busca' : 'Ativos da B3' }}</h2>
-          <p v-if="latest" class="muted">
-            Fechamento de {{ dateLabel(latest) }} · ranking entre os ativos com cotação
-          </p>
+          <p v-if="latest" class="muted">Último pregão com cotações: {{ dateLabel(latest) }}</p>
           <p v-else-if="market.assets.length" class="muted">
             Fechamentos ainda indisponíveis. Consulte o gráfico na ficha do ativo.
           </p>
@@ -212,6 +230,24 @@ watch(
               {{ label }}
             </button>
           </div>
+        </div>
+        <div v-if="sectors.length || tab !== 'high'" class="market-filters">
+          <label v-if="sectors.length">
+            Setor
+            <select v-model="sector">
+              <option value="">Todos os setores</option>
+              <option v-for="item in sectors" :key="item">{{ item }}</option>
+            </select>
+          </label>
+          <label v-if="tab !== 'high'">
+            Ordenar por
+            <select v-model="order">
+              <option value="ticker">{{ query.trim() ? 'Relevância' : 'Ticker' }}</option>
+              <option value="volume">Maior volume</option>
+              <option value="gain">Maiores altas</option>
+              <option value="loss">Maiores quedas</option>
+            </select>
+          </label>
         </div>
         <p v-if="market.pinError" class="notice error" role="alert">
           Não foi possível atualizar os ativos fixados.
@@ -350,7 +386,11 @@ watch(
           <AssetMark :asset="detail" />
           <div>
             <h1>{{ detail.symbol }}</h1>
-            <p>{{ detail.name }} <AssetBadge :kind="detail.kind" /></p>
+            <p>
+              {{ detail.name }} <AssetBadge :kind="detail.kind" /><template v-if="!detail.active">
+                · Fora de negociação</template
+              >
+            </p>
           </div>
         </div>
         <div class="detail-quote">
@@ -416,7 +456,12 @@ watch(
           tone="loading"
           message="Carregando fechamentos…"
         />
-        <PriceChart v-else-if="chartMode === 'daily'" :bars="bars" />
+        <template v-else-if="chartMode === 'daily'">
+          <PriceChart :bars="bars" />
+          <p v-if="bars.length && detail.source === 'B3 · COTAHIST'" class="chart-credit">
+            Fechamentos sem ajuste por proventos.
+          </p>
+        </template>
       </section>
       <section class="panel detail-panel">
         <h2>Dados do ativo</h2>
@@ -428,6 +473,10 @@ watch(
           <div>
             <dt>Volume informado</dt>
             <dd>{{ detail.volume === null ? '—' : units(detail.volume) }}</dd>
+          </div>
+          <div v-if="detail.sector">
+            <dt>Setor</dt>
+            <dd>{{ detail.sector }}</dd>
           </div>
           <div v-if="detail.benchmark">
             <dt>Referência</dt>

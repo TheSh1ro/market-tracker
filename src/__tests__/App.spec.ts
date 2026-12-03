@@ -1,11 +1,7 @@
-import { describe, it, expect } from 'vitest'
-
 import { mount } from '@vue/test-utils'
-import App from '../App.vue'
+import { expect, it } from 'vitest'
+import AssetBadge from '@/components/AssetBadge.vue'
 
-describe('App', () => {
-  it('mounts renders properly', () => {
-    const wrapper = mount(App)
-    expect(wrapper.text()).toContain('You did it!')
-  })
+it('mostra a classe do ativo em português', () => {
+  expect(mount(AssetBadge, { props: { kind: 'fii' } }).text()).toBe('FII')
 })

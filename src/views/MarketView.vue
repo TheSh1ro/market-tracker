@@ -1,0 +1,499 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  ChartNoAxesCombined,
+  ChevronRight,
+  List,
+  Star,
+  TrendingUp,
+} from '@lucide/vue'
+import { useRoute, useRouter } from 'vue-router'
+import AssetBadge from '@/components/AssetBadge.vue'
+import AssetMark from '@/components/AssetMark.vue'
+import AssetSearch from '@/components/AssetSearch.vue'
+import PriceChart from '@/components/PriceChart.vue'
+import StatusPanel from '@/components/StatusPanel.vue'
+import TradingChart from '@/components/TradingChart.vue'
+import UiButton from '@/components/UiButton.vue'
+import { useAuth } from '@/stores/auth'
+import { useMarket } from '@/stores/market'
+import { supabase } from '@/client'
+import { dateLabel, money, pct, units, type Asset, type AssetKind } from '@/domain'
+import { filterAssets, fundamentals, history, type Bar, type Fundamental } from '@/market/api'
+
+const market = useMarket()
+const auth = useAuth()
+const route = useRoute()
+const router = useRouter()
+const query = ref('')
+const category = ref<AssetKind | 'all'>('all')
+const tab = ref<'high' | 'all' | 'pinned'>('high')
+const visibleCount = ref(20)
+const chartMode = ref<'intraday' | 'daily'>('intraday')
+const bars = ref<Bar[]>([])
+const indicators = ref<Fundamental[]>([])
+const loadingDetails = ref(false)
+const detailsError = ref(false)
+const indicatorNames: Record<string, string> = {
+  revenue: 'Receita',
+  net_income: 'Lucro líquido',
+  equity: 'Patrimônio líquido',
+  book_value_per_share: 'Valor patrimonial por cota',
+}
+const indicatorHelp: Record<string, string> = {
+  revenue: 'Valor obtido pela atividade do emissor no período.',
+  net_income: 'Resultado após custos, despesas e impostos.',
+  equity: 'Valor contábil dos ativos menos as obrigações.',
+  book_value_per_share: 'Patrimônio líquido dividido pelo número de cotas.',
+}
+const categories: [AssetKind | 'all', string][] = [
+  ['all', 'Todos'],
+  ['stock', 'Ações'],
+  ['unit', 'Units'],
+  ['fii', 'FIIs'],
+  ['etf', 'ETFs'],
+  ['bdr', 'BDRs'],
+]
+const tabs = [
+  { id: 'high', label: 'Em alta', icon: TrendingUp },
+  { id: 'all', label: 'Todos os ativos', icon: List },
+  { id: 'pinned', label: 'Fixados', icon: Star },
+] as const
+const detail = computed(() =>
+  market.assets.find((asset) => asset.symbol === String(route.params.symbol).toUpperCase()),
+)
+const hasSymbol = computed(() => Boolean(route.params.symbol))
+const latest = computed(() =>
+  market.assets.reduce<string | null>(
+    (value, asset) =>
+      asset.session_date && (!value || asset.session_date > value) ? asset.session_date : value,
+    null,
+  ),
+)
+const results = computed(() => {
+  const assets = filterAssets(market.assets, query.value, category.value)
+  if (tab.value === 'pinned') return assets.filter((asset) => market.pinned.includes(asset.id))
+  const active = assets.filter((asset) => asset.active)
+  if (query.value.trim() || tab.value === 'all')
+    return [...active].sort((a, b) => a.symbol.localeCompare(b.symbol))
+  return active
+    .filter(
+      (asset) => asset.is_latest_session && (asset.change_pct ?? 0) > 0 && (asset.volume ?? 0) > 0,
+    )
+    .sort((a, b) => (b.change_pct ?? 0) - (a.change_pct ?? 0) || a.symbol.localeCompare(b.symbol))
+    .slice(0, 10)
+})
+const top = computed(() =>
+  [...market.assets]
+    .filter(
+      (a) => a.active && a.is_latest_session && (a.change_pct ?? 0) > 0 && (a.volume ?? 0) > 0,
+    )
+    .sort((a, b) => (b.change_pct ?? 0) - (a.change_pct ?? 0) || a.symbol.localeCompare(b.symbol))
+    .slice(0, 3),
+)
+watch([query, category, tab], () => {
+  visibleCount.value = 20
+})
+onMounted(async () => {
+  await market.load()
+  if (!latest.value && tab.value === 'high' && market.assets.length) tab.value = 'all'
+})
+
+async function pin(asset: Asset) {
+  if (!auth.user) {
+    await router.push({ name: 'login', query: { voltar: '/mercado/' + asset.symbol + '?fixar=1' } })
+    return
+  }
+  await market.setPinned(asset.id, !market.pinned.includes(asset.id))
+}
+watch(
+  [detail, () => route.query.fixar, () => auth.user?.id],
+  async ([asset, fixar, user]) => {
+    if (asset && fixar === '1' && user) {
+      await market.setPinned(asset.id, true)
+      await router.replace('/mercado/' + asset.symbol)
+    }
+  },
+  { immediate: true },
+)
+watch(
+  detail,
+  async (asset, _previous, onCleanup) => {
+    let current = true
+    onCleanup(() => {
+      current = false
+    })
+    bars.value = []
+    indicators.value = []
+    detailsError.value = false
+    chartMode.value = 'intraday'
+    if (!asset) return
+    loadingDetails.value = true
+    const [prices, metrics] = await Promise.allSettled([history(asset), fundamentals(asset)])
+    if (!current) return
+    if (prices.status === 'fulfilled') bars.value = prices.value
+    if (metrics.status === 'fulfilled') indicators.value = metrics.value
+    detailsError.value = prices.status === 'rejected' || metrics.status === 'rejected'
+    loadingDetails.value = false
+  },
+  { immediate: true },
+)
+</script>
+
+<template>
+  <div v-if="!hasSymbol" class="market-view">
+    <section class="market-hero">
+      <div class="hero-copy">
+        <span class="hero-label"><span></span> Bolsa brasileira</span>
+        <h1>Mercado</h1>
+        <p>Pesquise ativos, acompanhe cotações e salve o que você quer monitorar.</p>
+        <AssetSearch v-model="query" />
+      </div>
+      <div class="hero-trend" aria-hidden="true">
+        <svg viewBox="0 0 500 245" preserveAspectRatio="xMidYMid slice">
+          <path
+            d="M0 210 51 190 89 203 132 150 175 164 215 117 251 130 301 71 338 90 381 47 424 62 469 14 505 25V245H0Z"
+            class="hero-fill"
+          />
+          <path
+            d="M0 210 51 190 89 203 132 150 175 164 215 117 251 130 301 71 338 90 381 47 424 62 469 14 505 25"
+            class="hero-line"
+            fill="none"
+          />
+        </svg>
+      </div>
+    </section>
+
+    <p v-if="!supabase" class="notice demo-notice">
+      <strong>Demonstração</strong> Os valores desta tela são ilustrativos.
+    </p>
+
+    <section
+      v-if="top.length && !query.trim()"
+      class="high-summary"
+      aria-label="Destaques do pregão"
+    >
+      <RouterLink
+        v-for="asset in top"
+        :key="asset.id"
+        :to="'/mercado/' + asset.symbol"
+        class="panel quote-card"
+      >
+        <div class="quote-card-title">
+          <AssetMark :asset="asset" />
+          <div>
+            <strong>{{ asset.symbol }}</strong
+            ><small>{{ asset.name }}</small>
+          </div>
+          <ArrowUpRight :size="17" class="quote-link" />
+        </div>
+        <div class="quote-card-price">
+          <strong>{{ money(asset.close) }}</strong
+          ><span class="change positive">{{ pct(asset.change_pct) }}</span>
+        </div>
+      </RouterLink>
+    </section>
+
+    <section class="market-section">
+      <div class="section-heading market-heading">
+        <div>
+          <h2>{{ query.trim() ? 'Resultados da busca' : 'Ativos da B3' }}</h2>
+          <p v-if="latest" class="muted">Fechamento de {{ dateLabel(latest) }}</p>
+          <p v-else-if="market.assets.length" class="muted">
+            Fechamentos ainda indisponíveis. Consulte o gráfico na ficha do ativo.
+          </p>
+        </div>
+      </div>
+      <div class="panel market-panel">
+        <div class="market-controls">
+          <div class="tabs" aria-label="Listas de ativos">
+            <button
+              v-for="item in tabs"
+              :key="item.id"
+              type="button"
+              :aria-pressed="tab === item.id"
+              @click="tab = item.id"
+            >
+              <component :is="item.icon" :size="16" />{{ item.label }}
+            </button>
+          </div>
+          <div class="segments category-filter" aria-label="Filtrar por classe">
+            <button
+              v-for="[key, label] in categories"
+              :key="key"
+              type="button"
+              :aria-pressed="category === key"
+              @click="category = key"
+            >
+              {{ label }}
+            </button>
+          </div>
+        </div>
+        <p v-if="market.pinError" class="notice error" role="alert">
+          Não foi possível atualizar os ativos fixados.
+        </p>
+        <StatusPanel
+          v-if="market.loading && !market.assets.length"
+          tone="loading"
+          message="Carregando o mercado…"
+        />
+        <StatusPanel
+          v-else-if="market.error && !market.assets.length"
+          tone="error"
+          message="Não foi possível carregar os ativos."
+        >
+          <UiButton variant="secondary" @click="market.load(true)">Tentar novamente</UiButton>
+        </StatusPanel>
+        <StatusPanel
+          v-else-if="tab === 'pinned' && !auth.user"
+          message="Entre para acompanhar seus ativos fixados."
+        >
+          <UiButton to="/login">Entrar com Google</UiButton>
+        </StatusPanel>
+        <StatusPanel
+          v-else-if="!results.length"
+          :message="
+            query.trim()
+              ? 'Nenhum ativo encontrado.'
+              : tab === 'pinned'
+                ? 'Nenhum ativo fixado nesta lista.'
+                : !market.assets.length
+                  ? 'O catálogo de mercado ainda não está disponível.'
+                  : 'Nenhum ativo nesta seleção.'
+          "
+        />
+        <template v-else>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Ativo</th>
+                  <th>Classe</th>
+                  <th class="num">Fechamento</th>
+                  <th class="num">Variação</th>
+                  <th class="num volume">Volume</th>
+                  <th class="row-actions"><span class="sr-only">Ações</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="asset in results.slice(0, visibleCount)" :key="asset.id">
+                  <td>
+                    <RouterLink :to="'/mercado/' + asset.symbol" class="asset-link"
+                      ><AssetMark :asset="asset" /><span
+                        ><strong>{{ asset.symbol }}</strong
+                        ><small>{{ asset.name }}</small></span
+                      ></RouterLink
+                    >
+                  </td>
+                  <td><AssetBadge :kind="asset.kind" /></td>
+                  <td class="num quote">
+                    <strong>{{ money(asset.close) }}</strong
+                    ><small v-if="asset.session_date && !asset.is_latest_session">{{
+                      dateLabel(asset.session_date)
+                    }}</small>
+                  </td>
+                  <td class="num">
+                    <span
+                      class="change"
+                      :class="{
+                        positive: (asset.change_pct ?? 0) > 0,
+                        negative: (asset.change_pct ?? 0) < 0,
+                      }"
+                      >{{ pct(asset.change_pct) }}</span
+                    >
+                  </td>
+                  <td class="num volume muted">
+                    {{ asset.volume === null ? '—' : units(asset.volume) }}
+                  </td>
+                  <td class="row-actions">
+                    <button
+                      class="icon-button star"
+                      type="button"
+                      :aria-label="
+                        (market.pinned.includes(asset.id) ? 'Desafixar ' : 'Fixar ') + asset.symbol
+                      "
+                      :aria-pressed="market.pinned.includes(asset.id)"
+                      :disabled="market.pinBusy.includes(asset.id)"
+                      @click="pin(asset)"
+                    >
+                      <Star :size="18" /></button
+                    ><RouterLink
+                      :to="'/mercado/' + asset.symbol"
+                      class="icon-button detail-link"
+                      :aria-label="'Ver ' + asset.symbol"
+                      ><ChevronRight :size="17"
+                    /></RouterLink>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="table-foot">
+            <span>{{ Math.min(visibleCount, results.length) }} de {{ results.length }} ativos</span
+            ><UiButton
+              v-if="visibleCount < results.length"
+              variant="secondary"
+              @click="visibleCount += 20"
+              >Mostrar mais</UiButton
+            >
+          </div>
+        </template>
+      </div>
+    </section>
+  </div>
+  <div v-else class="detail-view">
+    <RouterLink to="/mercado" class="back-link"><ArrowLeft :size="16" /> Mercado</RouterLink>
+    <StatusPanel v-if="market.loading && !detail" tone="loading" message="Carregando ativo…" />
+    <StatusPanel
+      v-else-if="!detail"
+      :tone="market.error ? 'error' : 'empty'"
+      :message="market.error ? 'Não foi possível carregar o ativo.' : 'Ativo não encontrado.'"
+    >
+      <UiButton v-if="market.error" variant="secondary" @click="market.load(true)"
+        >Tentar novamente</UiButton
+      >
+    </StatusPanel>
+    <template v-else>
+      <section class="panel detail-intro">
+        <div class="detail-identity">
+          <AssetMark :asset="detail" />
+          <div>
+            <h1>{{ detail.symbol }}</h1>
+            <p>{{ detail.name }} <AssetBadge :kind="detail.kind" /></p>
+          </div>
+        </div>
+        <div class="detail-quote">
+          <strong>{{ money(detail.close) }}</strong
+          ><span
+            class="change"
+            :class="{
+              positive: (detail.change_pct ?? 0) > 0,
+              negative: (detail.change_pct ?? 0) < 0,
+            }"
+            >{{ pct(detail.change_pct) }}</span
+          ><small
+            >{{
+              detail.session_date
+                ? 'Fechamento de ' + dateLabel(detail.session_date)
+                : 'Fechamento indisponível'
+            }}<template v-if="detail.source"> · {{ detail.source }}</template></small
+          >
+        </div>
+        <UiButton
+          variant="secondary"
+          :aria-pressed="market.pinned.includes(detail.id)"
+          :disabled="market.pinBusy.includes(detail.id)"
+          @click="pin(detail)"
+          ><Star :size="18" />
+          {{ market.pinned.includes(detail.id) ? 'Desafixar' : 'Fixar ativo' }}</UiButton
+        >
+      </section>
+      <p v-if="market.pinError" class="notice error" role="alert">
+        Não foi possível atualizar o ativo fixado.
+      </p>
+      <p v-if="!supabase" class="notice demo-notice">
+        <strong>Demonstração</strong> A cotação acima é ilustrativa. O gráfico do TradingView usa
+        dados da B3.
+      </p>
+      <section class="panel detail-panel">
+        <div class="section-heading">
+          <h2><ChartNoAxesCombined :size="20" /> Histórico de preços</h2>
+          <div class="segments">
+            <button
+              type="button"
+              :aria-pressed="chartMode === 'intraday'"
+              @click="chartMode = 'intraday'"
+            >
+              Intradiário</button
+            ><button
+              type="button"
+              :aria-pressed="chartMode === 'daily'"
+              @click="chartMode = 'daily'"
+            >
+              Fechamentos
+            </button>
+          </div>
+        </div>
+        <TradingChart :symbol="detail.symbol" :enabled="chartMode === 'intraday'" />
+        <StatusPanel
+          v-if="chartMode === 'daily' && loadingDetails"
+          tone="loading"
+          message="Carregando fechamentos…"
+        />
+        <PriceChart v-else-if="chartMode === 'daily' || bars.length > 0" :bars="bars" />
+      </section>
+      <section class="panel detail-panel">
+        <h2>Dados do ativo</h2>
+        <dl class="quote-facts">
+          <div>
+            <dt>Classe</dt>
+            <dd><AssetBadge :kind="detail.kind" /></dd>
+          </div>
+          <div>
+            <dt>Volume informado</dt>
+            <dd>{{ detail.volume === null ? '—' : units(detail.volume) }}</dd>
+          </div>
+          <div v-if="detail.benchmark">
+            <dt>Referência</dt>
+            <dd>{{ detail.benchmark }}</dd>
+          </div>
+        </dl>
+        <h3 v-if="['stock', 'unit', 'fii'].includes(detail.kind)">Fundamentos</h3>
+        <StatusPanel
+          v-if="detailsError"
+          tone="error"
+          message="Parte dos dados do ativo está temporariamente indisponível."
+        />
+        <StatusPanel v-else-if="loadingDetails" tone="loading" message="Carregando indicadores…" />
+        <p
+          v-else-if="!indicators.length && ['stock', 'unit', 'fii'].includes(detail.kind)"
+          class="muted"
+        >
+          Ainda não há informes disponíveis para este ativo.
+        </p>
+        <div v-if="indicators.length" class="table-scroll">
+          <table class="data-table fundamentals">
+            <thead>
+              <tr>
+                <th>Indicador</th>
+                <th>Período</th>
+                <th class="num">Valor</th>
+                <th>Fonte</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="item in indicators"
+                :key="item.metric + item.period_end + item.period_type"
+              >
+                <td>
+                  {{ indicatorNames[item.metric] }}<small>{{ indicatorHelp[item.metric] }}</small>
+                </td>
+                <td>
+                  {{ dateLabel(item.period_end)
+                  }}<small>{{
+                    { annual: 'Anual', quarterly: 'Trimestral', monthly: 'Mensal' }[
+                      item.period_type
+                    ]
+                  }}</small>
+                </td>
+                <td class="num">{{ money(item.value) }}</td>
+                <td>
+                  <a
+                    v-if="item.source_url?.startsWith('https://')"
+                    :href="item.source_url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    >{{ item.source }}</a
+                  ><span v-else>{{ item.source }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </template>
+  </div>
+</template>

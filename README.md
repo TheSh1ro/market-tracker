@@ -1,54 +1,34 @@
-# market-tracker
+# Market Tracker
 
-This template should help get you started developing with Vue 3 in Vite.
+Plataforma de monitoramento e análise do mercado brasileiro. O Mercado é aberto. Favoritos e lançamentos ficam na conta do usuário, autenticada pelo Google.
 
-## Recommended IDE Setup
+## Desenvolvimento
 
-[VS Code](https://code.visualstudio.com/) + [Vue (Official)](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
+Use Node 24 e execute `npm ci` e `npm run dev`. Sem credenciais, o Mercado abre em demonstração, com valores identificados como ilustrativos. Para conectar um ambiente Supabase, copie `.env.example` para `.env.local` e informe a URL e a chave publicável. As cores de ambos os temas ficam em `src/styles.css`.
 
-## Recommended Browser Setup
-
-- Chromium-based browsers (Chrome, Edge, Brave, etc.):
-  - [Vue.js devtools](https://chromewebstore.google.com/detail/vuejs-devtools/nhdogjmejiglipccpnnnanhbledajbpd)
-  - [Turn on Custom Object Formatter in Chrome DevTools](http://bit.ly/object-formatters)
-- Firefox:
-  - [Vue.js devtools](https://addons.mozilla.org/en-US/firefox/addon/vue-js-devtools/)
-  - [Turn on Custom Object Formatter in Firefox DevTools](https://fxdx.dev/firefox-devtools-custom-object-formatters/)
-
-## Type Support for `.vue` Imports in TS
-
-TypeScript cannot handle type information for `.vue` imports by default, so we replace the `tsc` CLI with `vue-tsc` for type checking. In editors, we need [Volar](https://marketplace.visualstudio.com/items?itemName=Vue.volar) to make the TypeScript language service aware of `.vue` types.
-
-## Customize configuration
-
-See [Vite Configuration Reference](https://vite.dev/config/).
-
-## Project Setup
-
-```sh
-npm install
-```
-
-### Compile and Hot-Reload for Development
-
-```sh
-npm run dev
-```
-
-### Type-Check, Compile and Minify for Production
-
-```sh
+```text
+npm run test:unit -- --run
+npm run test:e2e
+npm run lint
 npm run build
 ```
 
-### Run Unit Tests with [Vitest](https://vitest.dev/)
+O Playwright precisa do Chromium, instalado com `npx playwright install chromium`. O teste SQL usa PostgreSQL via PGlite com dois usuários. Os testes de interface simulam a fronteira HTTP do Supabase e o teste OAuth real depende do ambiente publicado.
 
-```sh
-npm run test:unit
-```
+## Supabase e Vercel
 
-### Lint with [ESLint](https://eslint.org/)
+Aplique as migrations versionadas em `supabase/migrations` usando a CLI ou pelo histórico do projeto. As tabelas públicas de mercado têm permissão de leitura. A carteira e os favoritos usam autorização pelo usuário do Supabase. Os lançamentos passam por uma transação que bloqueia a carteira durante a revalidação.
 
-```sh
-npm run lint
-```
+No Google Cloud, configure um cliente OAuth do tipo Web com o callback `https://<projeto>.supabase.co/auth/v1/callback`. Habilite o provedor Google em Authentication no Supabase e cadastre o ID e o segredo lá. Defina a URL do site e autorize o retorno `https://<site>.vercel.app/auth/callback`. Para desenvolvimento, autorize também a origem local usada. O segredo OAuth fica no provedor, e só as duas variáveis `VITE_` publicáveis vão para o frontend.
+
+Importe o repositório GitHub pela Vercel como Vite, com `main` como produção. A integração publica os pushes automaticamente. A configuração do repositório inclui as rotas do Vue para links diretos.
+
+## Fontes de dados
+
+O widget oficial do TradingView mostra preços da B3 com atraso aproximado de 15 minutos em símbolos compatíveis. O catálogo inicial pode ser carregado com `scripts/bootstrap-catalog.sql` e cobre uma amostra de ações, units, FIIs, ETFs e BDRs.
+
+Para carregar fechamentos, use `node scripts/import-prices.mjs <arquivo.json>` no servidor com `SUPABASE_URL` e `SUPABASE_SECRET_KEY`. Cada arquivo representa um pregão completo da fonte habilitada. Envie source, session no formato AAAA-MM-DD e prices, um array com symbol, close, previous_close (null quando não comparável), volume e adjusted opcional. O RPC publica o lote em uma transação e mantém atualizado o histórico de datas. Use uma fonte que permita armazenamento e exibição pública. Agende essa ingestão após o fechamento somente após escolher e conectar a fonte. Os links de fundamentos apontam para a CVM.
+
+Para atualizar os fundamentos, rode `node scripts/import-cvm.mjs dfp 2025`, `node scripts/import-cvm.mjs itr 2026` ou `node scripts/import-cvm.mjs fii 2026` com as mesmas variáveis de servidor. O vínculo vem do código CVM do emissor ou do CNPJ do fundo. O catálogo e os fechamentos podem ampliar a cobertura sem alterar dados históricos da carteira.
+
+As posições usam preço médio ponderado por custo de compra, incluindo taxas. A carteira registra operações e proventos manuais e exibe separadamente ganhos em aberto e realizados.

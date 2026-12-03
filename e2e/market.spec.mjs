@@ -21,13 +21,15 @@ const asset = {
 async function fixtures(page, signedIn = false, assets = [asset], quotes = {}) {
   let pinned = false
   let entries = []
-  await page.route('https://brapi.dev/api/quote/**', (route) =>
-    route.fulfill({
-      json: route.request().url().includes('/list?')
+  await page.route('https://brapi.dev/api/quote/**', (route) => {
+    const list = route.request().url().includes('/list?')
+    return route.fulfill({
+      headers: list && quotes.listModifiedAt ? { 'Last-Modified': quotes.listModifiedAt } : {},
+      json: list
         ? { stocks: quotes.listed ?? [], hasNextPage: false }
         : { results: quotes.timed ?? [] },
-    }),
-  )
+    })
+  })
   if (signedIn) {
     await page.addInitScript((account) => {
       localStorage.setItem(
@@ -136,6 +138,7 @@ test('exibe cotações com atraso, janelas com dados e amplitude e reserva o esp
     false,
     [asset, vale, other].map((item) => ({ ...item, session_date: day })),
     {
+      listModifiedAt: 'Thu, 03 Dec 2026 17:29:00 GMT',
       listed: [
         { stock: 'VALE3', close: 103, change: 3, volume: 1500 },
         { stock: 'BBAS3', close: 55, change: 2, volume: 1500 },
@@ -175,10 +178,14 @@ test('exibe cotações com atraso, janelas com dados e amplitude e reserva o esp
   await expect(petro).toContainText('+12,50%')
   await expect(petro.getByRole('img', { name: 'Evolução do preço em 7 dias' })).toHaveCount(1)
   await expect(valeRow).toContainText(/R\$\s103,00/)
-  await expect(valeRow.getByText('Sem horário', { exact: true })).toBeVisible()
+  await expect(valeRow.getByText('14:29', { exact: true })).toHaveAttribute(
+    'title',
+    'Atualização da lista da brapi em 03/12/2026 às 14:29 (Brasília)',
+  )
   await expect(petro.getByText('14:34', { exact: true })).toBeVisible()
   await expect(valeRow.locator('.change').first()).toHaveText('—')
   await expect(otherRow).toContainText(/R\$\s120,00/)
+  await expect(otherRow.getByText('Fech. 02/12', { exact: true })).toBeVisible()
   await expect(page.getByText('33% em alta')).toBeVisible()
   await expect(page.getByText('1 estável')).toBeVisible()
   expect(new URL((await batched).url()).searchParams.get('instrument_id')).toContain('vale')
@@ -242,7 +249,7 @@ test('tema escuro persiste após recarregar', async ({ page }) => {
 test('linha abre o ativo e gráfico compara dois pontos em ambas as direções', async ({ page }) => {
   await fixtures(page)
   await page.goto('/mercado')
-  await page.getByRole('cell', { name: 'R$ 120,00', exact: true }).click()
+  await page.getByRole('cell', { name: /R\$\s120,00/ }).click()
   await expect(page).toHaveURL(/mercado\/PETR4$/)
   const chart = page.getByRole('img', { name: 'Evolução dos preços de fechamento' })
   await expect(chart).toBeVisible()

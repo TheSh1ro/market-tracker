@@ -429,7 +429,7 @@ watch(
         <p v-if="hasDelayedQuotes" class="market-quote-source muted">
           Últimos preços via
           <a href="https://brapi.dev/" target="_blank" rel="noopener noreferrer">brapi</a> · com
-          atraso
+          atraso. Horário da cotação, da atualização da fonte ou da consulta, em Brasília.
         </p>
       </div>
       <div class="panel market-panel">
@@ -552,28 +552,11 @@ watch(
                     >
                   </td>
                   <td class="quote-kind"><AssetBadge :kind="row.asset.kind" /></td>
-                  <td
-                    class="num quote"
-                    :title="
-                      !row.quote && row.asset.session_date
-                        ? 'Fechamento de ' + dateLabel(row.asset.session_date)
-                        : undefined
-                    "
-                  >
+                  <td class="num quote">
                     <strong>{{ quotePrice(row.price) }}</strong>
-                    <small
-                      v-if="row.quote"
-                      :title="
-                        row.quote.time
-                          ? 'Horário da cotação em Brasília · brapi'
-                          : 'A fonte não informou o horário desta cotação'
-                      "
-                    >
-                      {{ row.quote.time ?? 'Sem horário' }}
+                    <small v-if="row.reference" :title="row.reference.title">
+                      {{ row.reference.label }}
                     </small>
-                    <small v-else-if="row.asset.session_date && !isCurrent(row.asset)">{{
-                      dateLabel(row.asset.session_date)
-                    }}</small>
                   </td>
                   <td v-for="period in periods" :key="period.key" class="num">
                     <span

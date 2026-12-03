@@ -32,6 +32,7 @@ interface Quote {
   price: number
   day: string
   time?: string
+  listReference?: { at: number; source: boolean }
   changeDay: number | null
   changeHour: number | null
 }
@@ -42,23 +43,30 @@ export interface MarketSnapshot {
   observedAt: number
 }
 
-async function json<T>(url: string): Promise<T> {
+async function fetchQuote(url: string) {
   const response = await fetch(url, { signal: AbortSignal.timeout(10_000) })
   if (!response.ok) throw new Error('Cotação temporariamente indisponível')
-  return response.json()
+  return response
 }
 
-async function listQuotes(day: string) {
+async function listQuotes() {
   const quotes = new Map<string, Quote>()
   for (let page = 1; ; page++) {
-    const data = await json<{ stocks: Listing[]; hasNextPage: boolean }>(
+    const response = await fetchQuote(
       baseUrl + '/list?limit=2000&sortBy=name&sortOrder=asc&page=' + page,
     )
+    const data: { stocks: Listing[]; hasNextPage: boolean; requestedAt?: string } =
+      await response.json()
+    const modifiedAt = Date.parse(response.headers.get('Last-Modified') ?? data.requestedAt ?? '')
+    const source = Number.isFinite(modifiedAt)
+    const at = source ? modifiedAt : Date.now()
+    const day = sessionDate.format(at)
     for (const row of data.stocks) {
       if (positive(row.close) && positive(row.volume)) {
         quotes.set(row.stock, {
           price: row.close,
           day,
+          listReference: { at, source },
           changeDay: numeric(row.change),
           changeHour: null,
         })
@@ -70,9 +78,8 @@ async function listQuotes(day: string) {
 
 async function timedQuotes() {
   // These four tickers have a public intraday feed without an API key.
-  const data = await json<{ results: Intraday[] }>(
-    baseUrl + '/PETR4,VALE3,ITUB4,MGLU3?range=1d&interval=15m',
-  )
+  const response = await fetchQuote(baseUrl + '/PETR4,VALE3,ITUB4,MGLU3?range=1d&interval=15m')
+  const data: { results: Intraday[] } = await response.json()
   const quotes = new Map<string, Quote>()
   for (const row of data.results) {
     const timestamp = Date.parse(row.regularMarketTime)
@@ -107,7 +114,7 @@ export async function marketSnapshot(): Promise<MarketSnapshot> {
   const observedAt = Date.now()
   if (cached && observedAt - cached.observedAt < quoteRefreshMs) return cached
   if (refreshing) return refreshing
-  refreshing = Promise.allSettled([listQuotes(sessionDate.format(observedAt)), timedQuotes()])
+  refreshing = Promise.allSettled([listQuotes(), timedQuotes()])
     .then(([listed, timed]) => {
       cached = {
         observedAt,
@@ -159,12 +166,40 @@ function newerQuote(asset: Asset, latest: string | null, snapshot: MarketSnapsho
     asset.session_date === latest &&
     weekday > 0 &&
     weekday < 6 &&
-    snapshot.observedAt >= sessionStart &&
+    (listed.listReference?.at ?? snapshot.observedAt) >= sessionStart &&
     positive(asset.close) &&
     listed.changeDay !== null &&
     Math.abs(change(listed.price, asset.close) - listed.changeDay) <= 0.011
   )
     return listed
+}
+
+function priceReference(quote: Quote | undefined, closingDay: string | null) {
+  const day = quote?.day ?? closingDay
+  if (!day) return undefined
+  const date = day.split('-').reverse().join('/')
+  const shortDate = date.slice(0, 5)
+  const currentDay = day === sessionDate.format(Date.now())
+  if (quote?.time) {
+    return {
+      label: currentDay ? quote.time : shortDate + ' ' + quote.time,
+      title: 'Cotação de ' + date + ' às ' + quote.time + ' (Brasília)',
+    }
+  }
+  if (quote?.listReference) {
+    const { at, source } = quote.listReference
+    const time = tradeTime.format(at)
+    return {
+      label: currentDay ? time : shortDate + ' ' + time,
+      title:
+        (source ? 'Atualização da lista da brapi em ' : 'Consulta à brapi em ') +
+        date +
+        ' às ' +
+        time +
+        ' (Brasília)',
+    }
+  }
+  return { label: 'Fech. ' + shortDate, title: 'Fechamento de ' + date }
 }
 
 export function marketRow(
@@ -190,6 +225,7 @@ export function marketRow(
     asset,
     price,
     quote,
+    reference: priceReference(quote, asset.session_date),
     changeHour: quote?.changeHour ?? null,
     changeDay: quote ? quote.changeDay : asset.change_pct,
     changeWeek:

@@ -13,7 +13,7 @@ const asset = {
   close: 120,
   change_pct: 4,
   volume: 5000,
-  session_date: '2026-11-20',
+  session_date: '2026-12-01',
   source: 'Fixture',
   is_latest_session: true,
   active: true,
@@ -34,7 +34,6 @@ async function fixtures(page, signedIn = false) {
       )
     }, user)
   }
-  await page.route('**/api/quotes', (route) => route.fulfill({ json: [] }))
   await page.route('**/s3.tradingview.com/**', (route) => route.abort())
   await page.route('https://market-tracker-test.supabase.co/**', async (route) => {
     const request = route.request()
@@ -42,7 +41,7 @@ async function fixtures(page, signedIn = false) {
     let data = []
     if (endpoint === 'settings') data = { external: { google: true } }
     if (endpoint === 'market_assets') data = [asset]
-    if (endpoint === 'daily_prices') data = [{ session_date: '2026-11-20', close: 120 }]
+    if (endpoint === 'daily_prices') data = [{ session_date: '2026-12-01', close: 120 }]
     if (endpoint === 'watchlist_items') {
       if (request.method() === 'POST') pinned = true
       if (request.method() === 'DELETE') pinned = false

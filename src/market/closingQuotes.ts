@@ -1,14 +1,12 @@
-import { z } from 'zod'
 import type { Asset } from '@/domain'
 
-export const closingQuoteSchema = z.object({
-  symbol: z.string().regex(/^[A-Z0-9]{1,16}$/),
-  session_date: z.iso.date(),
-  close: z.number().positive(),
-  change_pct: z.number().nullable(),
-})
-export type ClosingQuote = z.infer<typeof closingQuoteSchema>
-export const closingQuotesSchema = z.array(closingQuoteSchema)
+interface ClosingQuote {
+  symbol: string
+  session_date: string
+  close: number
+  change_pct: number | null
+}
+
 export const capitalAgoraSource = 'B3 · Capital Agora'
 export const capitalAgoraUrl = 'https://capitalagora.com.br/api'
 

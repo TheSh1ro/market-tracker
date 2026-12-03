@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyClosingQuotes, capitalAgoraSource } from '@/market/closingQuotes'
 import { demoAssets } from '@/market/demo'
-import { fetchCapitalClosing } from '../../api/quotes'
+import { fetchCapitalClosing } from '../../scripts/refresh-capital-agora'
 
 describe('Fechamentos da Capital Agora', () => {
   it('usa a data e a variação fornecidas pela fonte', async () => {

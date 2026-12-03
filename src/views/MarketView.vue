@@ -501,7 +501,7 @@ watch(
               <component :is="item.icon" :size="16" />{{ item.label }}
             </button>
           </div>
-          <div class="segments category-filter" aria-label="Filtrar por classe">
+          <div class="category-filter" role="group" aria-label="Filtrar por classe">
             <button
               v-for="(label, key) in categories"
               :key="key"

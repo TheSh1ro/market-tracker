@@ -350,6 +350,23 @@ test('Mercado abre nas ações mais negociadas e a busca encontra outras classes
   await expect(rankings.getByRole('list').nth(1)).toContainText('PETR4')
   await expect(rankings.getByRole('list').nth(2)).toContainText('VALE3')
   await expect(rankings).not.toContainText(/ABEV3|STALE3|BOVA11/)
+
+  await page.getByRole('button', { name: 'Todos', exact: true }).click()
+  const allRankings = page.getByRole('region', { name: 'Destaques do mercado' })
+  await expect(allRankings).toContainText('BOVA11')
+  await expect(allRankings).toContainText('PETR4')
+
+  await page.getByRole('button', { name: 'ETFs', exact: true }).click()
+  const etfRankings = page.getByRole('region', { name: 'Destaques · ETFs' })
+  await expect(etfRankings).toContainText('BOVA11')
+  await expect(etfRankings).toContainText('100% em alta')
+  await expect(etfRankings).not.toContainText('PETR4')
+  await expect(table.getByRole('row').nth(1)).toContainText('BOVA11')
+
+  await page.getByRole('button', { name: 'FIIs', exact: true }).click()
+  await expect(rankings).toContainText('Sem dados para o ranking de FIIs neste pregão.')
+  await expect(rankings).toContainText('PETR4')
+
   const search = page.getByRole('searchbox', { name: 'Buscar ativo' })
   await search.fill('BOVA11')
   await expect(table.getByRole('row').nth(1)).toContainText('BOVA11')

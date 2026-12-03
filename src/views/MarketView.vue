@@ -63,16 +63,16 @@ const indicatorHelp: Record<string, string> = {
   equity: 'Valor contábil dos ativos menos as obrigações.',
   book_value_per_share: 'Patrimônio líquido dividido pelo número de cotas.',
 }
-const categories: [AssetKind | 'all', string][] = [
-  ['stock', 'Ações'],
-  ['all', 'Todos'],
-  ['unit', 'Units'],
-  ['fii', 'FIIs'],
-  ['fiagro', 'FIAGROs'],
-  ['fund', 'Outros fundos'],
-  ['etf', 'ETFs'],
-  ['bdr', 'BDRs'],
-]
+const categories: Record<AssetKind | 'all', string> = {
+  stock: 'Ações',
+  all: 'Todos',
+  unit: 'Units',
+  fii: 'FIIs',
+  fiagro: 'FIAGROs',
+  fund: 'Outros fundos',
+  etf: 'ETFs',
+  bdr: 'BDRs',
+}
 const tabs = [
   { id: 'all', label: 'Ativos', icon: List },
   { id: 'pinned', label: 'Fixados', icon: Star },
@@ -116,24 +116,34 @@ function compareByVolume(a: Asset, b: Asset) {
   return (b.volume ?? 0) - (a.volume ?? 0) || a.symbol.localeCompare(b.symbol)
 }
 
-const tradedStocks = computed(() =>
-  market.assets
-    .filter(
-      (asset) =>
-        asset.active &&
-        asset.kind === 'stock' &&
-        isCurrent(asset) &&
-        asset.close !== null &&
-        (asset.volume ?? 0) > 0,
-    )
-    .sort(compareByVolume),
+const tradedAssets = computed(() =>
+  market.assets.filter(
+    (asset) => asset.active && isCurrent(asset) && asset.close !== null && (asset.volume ?? 0) > 0,
+  ),
 )
+
+const rankingSelection = computed(() => {
+  const kind = category.value
+  const candidates =
+    kind === 'all' ? tradedAssets.value : tradedAssets.value.filter((asset) => asset.kind === kind)
+  if (!candidates.length && kind !== 'stock') {
+    const stocks = tradedAssets.value.filter((asset) => asset.kind === 'stock')
+    if (stocks.length) return { kind: 'stock' as const, assets: stocks.sort(compareByVolume) }
+  }
+  return { kind, assets: [...candidates].sort(compareByVolume) }
+})
+const rankingTitle = computed(() => {
+  const { kind } = rankingSelection.value
+  if (kind === 'stock') return 'Destaques das ações'
+  if (kind === 'all') return 'Destaques do mercado'
+  return 'Destaques · ' + categories[kind]
+})
 
 const breadth = computed(() => {
   let up = 0
   let flat = 0
   let down = 0
-  for (const { change_pct } of tradedStocks.value) {
+  for (const { change_pct } of rankingSelection.value.assets) {
     if (change_pct === null) continue
     if (change_pct > 0) up++
     else if (change_pct < 0) down++
@@ -144,9 +154,14 @@ const breadth = computed(() => {
 })
 const movementUniverse = 50
 const rankings = computed(() => {
-  const liquid = tradedStocks.value.slice(0, movementUniverse)
+  const { kind, assets } = rankingSelection.value
+  const liquid = assets.slice(0, movementUniverse)
   return [
-    { key: 'volume', label: 'Mais negociadas', assets: liquid.slice(0, 3) },
+    {
+      key: 'volume',
+      label: kind === 'stock' ? 'Mais negociadas' : 'Mais negociados',
+      assets: liquid.slice(0, 3),
+    },
     {
       key: 'gain',
       label: 'Maiores altas',
@@ -317,19 +332,34 @@ watch(
       <strong>Demonstração</strong> Os valores desta tela são ilustrativos.
     </p>
 
-    <section
-      v-if="rankings.length && !searching && tab === 'all' && category === 'stock'"
-      class="stock-rankings"
-      aria-labelledby="stock-rankings-title"
-    >
+    <section v-if="latest && !searching && tab === 'all'" aria-labelledby="market-rankings-title">
       <div class="rankings-heading">
-        <h2 id="stock-rankings-title">Destaques das ações</h2>
+        <div>
+          <h2 id="market-rankings-title">{{ rankingTitle }}</h2>
+          <p v-if="rankingSelection.kind !== category">
+            Sem dados para o ranking de {{ categories[category] }} neste pregão.
+          </p>
+        </div>
         <p>Pregão de {{ dateLabel(latest) }}</p>
       </div>
-      <div class="ranking-grid">
+      <div v-if="rankings.length" class="ranking-grid">
         <section v-if="breadth" class="ranking-group breadth" aria-labelledby="breadth-title">
-          <h3 id="breadth-title">Amplitude do mercado</h3>
-          <p>{{ breadth.total }} ações com variação no fechamento</p>
+          <h3 id="breadth-title">
+            {{
+              rankingSelection.kind === 'all' || rankingSelection.kind === 'stock'
+                ? 'Amplitude do mercado'
+                : 'Amplitude da categoria'
+            }}
+          </h3>
+          <p>
+            {{ breadth.total }}
+            {{
+              breadth.total === 1
+                ? 'ativo com variação registrada'
+                : 'ativos com variação registrada'
+            }}
+            no fechamento
+          </p>
           <div class="breadth-readout">
             <strong>{{ breadth.shareUp }}%</strong> em alta
           </div>
@@ -350,7 +380,9 @@ watch(
             {{
               ranking.key === 'volume'
                 ? 'Por volume financeiro'
-                : 'Entre as ' + movementUniverse + ' mais negociadas'
+                : rankingSelection.assets.length > movementUniverse
+                  ? 'Entre os ' + movementUniverse + ' ativos mais negociados'
+                  : 'Por variação no pregão'
             }}
           </p>
           <ol>
@@ -374,6 +406,7 @@ watch(
           </ol>
         </section>
       </div>
+      <p v-else class="muted">Sem dados para o ranking deste pregão.</p>
     </section>
 
     <section class="market-section">
@@ -416,7 +449,7 @@ watch(
           </div>
           <div class="segments category-filter" aria-label="Filtrar por classe">
             <button
-              v-for="[key, label] in categories"
+              v-for="(label, key) in categories"
               :key="key"
               type="button"
               :aria-pressed="category === key"

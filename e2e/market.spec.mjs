@@ -34,6 +34,7 @@ async function fixtures(page, signedIn = false) {
       )
     }, user)
   }
+  await page.route('**/api/quotes', (route) => route.fulfill({ json: [] }))
   await page.route('**/s3.tradingview.com/**', (route) => route.abort())
   await page.route('https://market-tracker-test.supabase.co/**', async (route) => {
     const request = route.request()

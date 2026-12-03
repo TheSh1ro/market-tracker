@@ -8,6 +8,7 @@ const router = createRouter({
   routes: [
     { path: '/', redirect: '/mercado' },
     { path: '/mercado/:symbol?', name: 'market', component: MarketView },
+    { path: '/privacidade', component: () => import('@/views/PrivacyView.vue') },
     { path: '/login', name: 'login', component: LoginView },
     { path: '/auth/callback', name: 'callback', component: LoginView },
     { path: '/carteira', name: 'portfolio', component: () => import('@/views/PortfolioView.vue') },

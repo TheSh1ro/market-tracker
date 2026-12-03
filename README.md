@@ -27,6 +27,8 @@ Importe o repositório GitHub pela Vercel como Vite, com `main` como produção.
 
 O widget oficial do TradingView mostra preços da B3 com atraso aproximado de 15 minutos em símbolos compatíveis. O catálogo inicial pode ser carregado com `scripts/bootstrap-catalog.sql` e cobre uma amostra de ações, units, FIIs, ETFs e BDRs.
 
+O Mercado usa um conjunto fixo de ativos do Capital Agora para complementar cotações ausentes ou anteriores às do provedor. A consulta é feita pelo servidor, com cache compartilhado. Os valores desse provedor são fechamentos, com a data retornada pela fonte e sem uso de volume médio como volume do pregão. As cotações importadas do mesmo pregão têm prioridade.
+
 Para carregar fechamentos, use `node scripts/import-prices.mjs <arquivo.json>` no servidor com `SUPABASE_URL` e `SUPABASE_SECRET_KEY`. Cada arquivo representa um pregão completo da fonte habilitada. Envie source, session no formato AAAA-MM-DD e prices, um array com symbol, close, previous_close (null quando não comparável), volume e adjusted opcional. O RPC publica o lote em uma transação e mantém atualizado o histórico de datas. Use uma fonte que permita armazenamento e exibição pública. Agende essa ingestão após o fechamento somente após escolher e conectar a fonte. Os links de fundamentos apontam para a CVM.
 
 Para atualizar os fundamentos, rode `node scripts/import-cvm.mjs dfp 2025`, `node scripts/import-cvm.mjs itr 2026` ou `node scripts/import-cvm.mjs fii 2026` com as mesmas variáveis de servidor. O vínculo vem do código CVM do emissor ou do CNPJ do fundo. O catálogo e os fechamentos podem ampliar a cobertura sem alterar dados históricos da carteira.

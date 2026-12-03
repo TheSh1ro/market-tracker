@@ -1,6 +1,7 @@
 import { supabase } from '@/client'
 import { assetKinds, type Asset, type AssetKind } from '@/domain'
 import { demoAssets } from './demo'
+import { applyClosingQuotes, closingQuotesSchema } from './closingQuotes'
 
 export interface Bar {
   session_date: string
@@ -29,8 +30,20 @@ export function filterAssets(assets: Asset[], query: string, kind: AssetKind | '
   )
 }
 
+async function fallbackClosings() {
+  try {
+    const response = await fetch('/api/quotes', { signal: AbortSignal.timeout(3500) })
+    if (!response.ok) return []
+    const result = closingQuotesSchema.safeParse(await response.json())
+    return result.success ? result.data : []
+  } catch {
+    return []
+  }
+}
+
 export async function listAssets() {
   if (!supabase) return demoAssets
+  const closings = fallbackClosings()
   const result: Asset[] = []
   for (let start = 0; ; start += 1000) {
     const { data, error } = await supabase
@@ -57,7 +70,7 @@ export async function listAssets() {
         active: row.active ?? true,
       })
     }
-    if (data.length < 1000) return result
+    if (data.length < 1000) return applyClosingQuotes(result, await closings)
   }
 }
 

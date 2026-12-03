@@ -21,6 +21,7 @@ import {
 } from '@/domain'
 import { useMarket } from '@/stores/market'
 import { useAuth } from '@/stores/auth'
+import { capitalAgoraSource, capitalAgoraUrl } from '@/market/closingQuotes'
 import type { Tables } from '@/database.types'
 
 const auth = useAuth()
@@ -260,6 +261,13 @@ function edit(item: Tables<'portfolio_entries'>, remove = false) {
         </div>
       </section>
     </template>
+    <p
+      v-if="wallet.rows.some((row) => row.asset.source === capitalAgoraSource)"
+      class="chart-credit"
+    >
+      Fechamentos da B3 via
+      <a :href="capitalAgoraUrl" target="_blank" rel="noopener noreferrer">Capital Agora</a>.
+    </p>
     <EntryDialog ref="dialog" :assets="market.assets" @saved="load" />
   </section>
 </template>

@@ -18,6 +18,7 @@ import StatusPanel from '@/components/StatusPanel.vue'
 import TradingChart from '@/components/TradingChart.vue'
 import UiButton from '@/components/UiButton.vue'
 import { useAuth } from '@/stores/auth'
+import { capitalAgoraSource, capitalAgoraUrl } from '@/market/closingQuotes'
 import { useMarket } from '@/stores/market'
 import { supabase } from '@/client'
 import { dateLabel, money, pct, units, type Asset, type AssetKind } from '@/domain'
@@ -79,17 +80,13 @@ const results = computed(() => {
   if (query.value.trim() || tab.value === 'all')
     return [...active].sort((a, b) => a.symbol.localeCompare(b.symbol))
   return active
-    .filter(
-      (asset) => asset.is_latest_session && (asset.change_pct ?? 0) > 0 && (asset.volume ?? 0) > 0,
-    )
+    .filter((asset) => asset.is_latest_session && (asset.change_pct ?? 0) > 0 && asset.volume !== 0)
     .sort((a, b) => (b.change_pct ?? 0) - (a.change_pct ?? 0) || a.symbol.localeCompare(b.symbol))
     .slice(0, 10)
 })
 const top = computed(() =>
   [...market.assets]
-    .filter(
-      (a) => a.active && a.is_latest_session && (a.change_pct ?? 0) > 0 && (a.volume ?? 0) > 0,
-    )
+    .filter((a) => a.active && a.is_latest_session && (a.change_pct ?? 0) > 0 && a.volume !== 0)
     .sort((a, b) => (b.change_pct ?? 0) - (a.change_pct ?? 0) || a.symbol.localeCompare(b.symbol))
     .slice(0, 3),
 )
@@ -200,7 +197,9 @@ watch(
       <div class="section-heading market-heading">
         <div>
           <h2>{{ query.trim() ? 'Resultados da busca' : 'Ativos da B3' }}</h2>
-          <p v-if="latest" class="muted">Fechamento de {{ dateLabel(latest) }}</p>
+          <p v-if="latest" class="muted">
+            Fechamento de {{ dateLabel(latest) }} · ranking entre os ativos com cotação
+          </p>
           <p v-else-if="market.assets.length" class="muted">
             Fechamentos ainda indisponíveis. Consulte o gráfico na ficha do ativo.
           </p>
@@ -341,6 +340,13 @@ watch(
           </div>
         </template>
       </div>
+      <p
+        v-if="market.assets.some((asset) => asset.source === capitalAgoraSource)"
+        class="chart-credit"
+      >
+        Fechamentos da B3 via
+        <a :href="capitalAgoraUrl" target="_blank" rel="noopener noreferrer">Capital Agora</a>.
+      </p>
     </section>
   </div>
   <div v-else class="detail-view">
@@ -378,7 +384,12 @@ watch(
               detail.session_date
                 ? 'Fechamento de ' + dateLabel(detail.session_date)
                 : 'Fechamento indisponível'
-            }}<template v-if="detail.source"> · {{ detail.source }}</template></small
+            }}<template v-if="detail.source === capitalAgoraSource">
+              · B3 via
+              <a :href="capitalAgoraUrl" target="_blank" rel="noopener noreferrer"
+                >Capital Agora</a
+              ></template
+            ><template v-else-if="detail.source"> · {{ detail.source }}</template></small
           >
         </div>
         <UiButton

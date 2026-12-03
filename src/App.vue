@@ -69,6 +69,6 @@ async function signOut() {
     <RouterView />
   </main>
   <footer class="footer container">
-    <span>Market Tracker</span><span>Bolsa brasileira · BRL</span>
+    <span>Market Tracker</span><RouterLink to="/privacidade">Privacidade</RouterLink>
   </footer>
 </template>

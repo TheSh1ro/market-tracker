@@ -1073,6 +1073,23 @@ body {
   table-layout: fixed;
   min-width: 820px;
 }
+.quote-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.quote-sort svg {
+  opacity: 0.65;
+}
+.quote-sort:hover,
+.quote-table th[aria-sort] .quote-sort {
+  color: var(--text);
+}
 .quote-table .quote-kind {
   width: clamp(72px, 6vw, 125px);
 }

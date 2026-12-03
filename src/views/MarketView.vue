@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
-import { ArrowLeft, ChartNoAxesCombined, List, Star } from '@lucide/vue'
+import {
+  ArrowLeft,
+  ChartNoAxesCombined,
+  ChevronDown,
+  ChevronUp,
+  ChevronsUpDown,
+  List,
+  Star,
+} from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import AssetBadge from '@/components/AssetBadge.vue'
 import AssetMark from '@/components/AssetMark.vue'
@@ -38,7 +46,10 @@ const router = useRouter()
 const query = ref('')
 const category = ref<AssetKind | 'all'>('stock')
 const sector = ref('')
-const order = ref<'ticker' | 'volume' | 'gain' | 'loss'>('volume')
+type SortKey = 'price' | 'changeHour' | 'changeDay' | 'changeWeek' | 'volume'
+type Direction = 'asc' | 'desc'
+const order = ref<'ticker' | `${SortKey}:${Direction}`>('volume:desc')
+const weekStatus = ref<'loading' | 'error' | null>(null)
 const tab = ref<'all' | 'pinned'>('all')
 const searching = computed(() => Boolean(query.value.trim()))
 const visibleCount = ref(20)
@@ -90,6 +101,25 @@ const periods = [
     title: 'Variação em relação ao último fechamento disponível até sete dias antes',
   },
 ] as const
+const sortableColumns = [
+  { key: 'price', label: 'Preço', title: 'Preço', className: 'quote-last' },
+  ...periods.map((period) => ({ ...period, className: 'quote-change' })),
+  {
+    key: 'volume',
+    label: 'Volume (R$)',
+    title: 'Volume financeiro no último pregão com cotações',
+    className: 'quote-volume',
+  },
+] as const
+
+function sortDirection(key: SortKey) {
+  if (order.value === `${key}:asc`) return 'ascending'
+  if (order.value === `${key}:desc`) return 'descending'
+}
+
+function toggleSort(key: SortKey) {
+  order.value = `${key}:${order.value === `${key}:desc` ? 'asc' : 'desc'}`
+}
 const detail = computed(() =>
   market.assets.find((asset) => asset.symbol === String(route.params.symbol).toUpperCase()),
 )
@@ -194,34 +224,39 @@ const sectors = computed(() =>
     a.localeCompare(b, 'pt-BR'),
   ),
 )
-const results = computed(() => {
-  const assets = filterAssets(pool.value, query.value, 'all').filter(
+const results = computed(() =>
+  filterAssets(pool.value, query.value, 'all').filter(
     (asset) => !sector.value || asset.sector === sector.value,
+  ),
+)
+const sortedRows = computed(() => {
+  const items = results.value.map((asset) =>
+    marketRow(asset, latest.value, snapshot.value, series.value.get(asset.id) ?? []),
   )
-  if (order.value === 'ticker') return assets
-  const metric = order.value === 'volume' ? 'volume' : 'change_pct'
-  const direction = order.value === 'loss' ? 1 : -1
-  return assets.sort((a, b) => {
-    const left = isCurrent(a) ? a[metric] : null
-    const right = isCurrent(b) ? b[metric] : null
+  if (order.value === 'ticker') return items
+  const [key, direction] = order.value.split(':') as [SortKey, Direction]
+  const value = (row: (typeof items)[number]) =>
+    key === 'volume' ? (isCurrent(row.asset) ? row.asset.volume : null) : row[key]
+  return items.sort((a, b) => {
+    const left = value(a)
+    const right = value(b)
     if (left === null) return right === null ? 0 : 1
     if (right === null) return -1
-    return direction * (left - right)
+    return direction === 'asc' ? left - right : right - left
   })
 })
-
-const visibleAssets = computed(() => results.value.slice(0, visibleCount.value))
-const rows = computed(() =>
-  visibleAssets.value.map((asset) =>
-    marketRow(asset, latest.value, snapshot.value, series.value.get(asset.id) ?? []),
-  ),
+const rows = computed(() => sortedRows.value.slice(0, visibleCount.value))
+const historyAssets = computed(() =>
+  order.value.startsWith('changeWeek:')
+    ? results.value.filter((asset) => asset.close !== null)
+    : rows.value.map((row) => row.asset),
 )
 const hasDelayedQuotes = computed(() => rows.value.some((row) => row.quote))
 
 watch([searching, tab], () => {
   const browsing = !searching.value && tab.value === 'all'
   category.value = browsing ? 'stock' : 'all'
-  order.value = browsing ? 'volume' : 'ticker'
+  order.value = browsing ? 'volume:desc' : 'ticker'
   sector.value = ''
 })
 watch(category, () => {
@@ -250,7 +285,8 @@ watch(hasSymbol, (showingDetail) => {
   if (!showingDetail) void refreshMarket()
 })
 
-watch([visibleAssets, latest, hasSymbol], async ([assets, day, showingDetail], _old, onCleanup) => {
+watch([historyAssets, latest, hasSymbol], async ([assets, day, showingDetail], _old, onCleanup) => {
+  weekStatus.value = null
   if (showingDetail || !day || !supabase) return
   if (seriesDay !== day) {
     seriesDay = day
@@ -260,18 +296,27 @@ watch([visibleAssets, latest, hasSymbol], async ([assets, day, showingDetail], _
   if (!ids.length) return
   const controller = new AbortController()
   onCleanup(() => controller.abort())
+  const sortingWeek = order.value.startsWith('changeWeek:')
+  if (sortingWeek) weekStatus.value = 'loading'
   try {
-    // Keep each request below PostgREST's row limit and within URL size limits.
-    for (let start = 0; start < ids.length; start += 20) {
-      const batch = ids.slice(start, start + 20)
-      const prices = await recentHistory(batch, offsetDay(day, -11), day, controller.signal)
+    const groups = new Map<string, Bar[]>(ids.map((id) => [id, []]))
+    const batches = []
+    for (let start = 0; start < ids.length; start += 70) batches.push(ids.slice(start, start + 70))
+    for (let start = 0; start < batches.length; start += 5) {
+      const prices = await Promise.all(
+        batches
+          .slice(start, start + 5)
+          .map((ids) => recentHistory(ids, offsetDay(day, -11), day, controller.signal)),
+      )
       if (controller.signal.aborted) return
-      const groups = new Map<string, Bar[]>(batch.map((id) => [id, []]))
-      for (const price of prices) groups.get(price.instrument_id)?.push(price)
-      series.value = new Map([...series.value, ...groups])
+      for (const batch of prices) {
+        for (const price of batch) groups.get(price.instrument_id)?.push(price)
+      }
     }
+    series.value = new Map([...series.value, ...groups])
+    weekStatus.value = null
   } catch {
-    // The catalog and latest quotes remain usable when the history request fails.
+    if (sortingWeek && !controller.signal.aborted) weekStatus.value = 'error'
   }
 })
 
@@ -469,12 +514,32 @@ watch(
             Ordenar por
             <select v-model="order">
               <option value="ticker">{{ query.trim() ? 'Relevância' : 'Ticker' }}</option>
-              <option value="volume">Maior volume financeiro</option>
-              <option value="gain">Maiores altas</option>
-              <option value="loss">Maiores quedas</option>
+              <optgroup v-for="column in sortableColumns" :key="column.key" :label="column.label">
+                <option :value="column.key + ':desc'">
+                  {{
+                    column.key === 'volume'
+                      ? 'Maior volume financeiro'
+                      : column.label + ' decrescente'
+                  }}
+                </option>
+                <option :value="column.key + ':asc'">
+                  {{
+                    column.key === 'volume'
+                      ? 'Menor volume financeiro'
+                      : column.label + ' crescente'
+                  }}
+                </option>
+              </optgroup>
             </select>
           </label>
         </div>
+        <p v-if="weekStatus" class="notice" role="status">
+          {{
+            weekStatus === 'loading'
+              ? 'Carregando os dados de 7 dias para ordenar a lista…'
+              : 'Não foi possível carregar todos os dados de 7 dias. Selecione a ordenação novamente para tentar de novo.'
+          }}
+        </p>
         <p v-if="market.pinError" class="notice error" role="alert">
           Não foi possível atualizar os ativos fixados.
         </p>
@@ -515,22 +580,33 @@ watch(
                 <tr>
                   <th scope="col" class="quote-asset">Ativo</th>
                   <th scope="col" class="quote-kind">Classe</th>
-                  <th scope="col" class="num quote-last">Preço</th>
                   <th
-                    v-for="period in periods"
-                    :key="period.key"
+                    v-for="column in sortableColumns"
+                    :key="column.key"
                     scope="col"
-                    class="num quote-change"
-                    :title="period.title"
+                    class="num"
+                    :class="column.className"
+                    :aria-sort="sortDirection(column.key)"
                   >
-                    {{ period.label }}
-                  </th>
-                  <th
-                    scope="col"
-                    class="num quote-volume"
-                    title="Volume financeiro no último fechamento disponível"
-                  >
-                    Volume (R$)
+                    <button
+                      class="quote-sort"
+                      type="button"
+                      :title="column.title"
+                      @click="toggleSort(column.key)"
+                    >
+                      {{ column.label }}
+                      <component
+                        :is="
+                          sortDirection(column.key) === 'ascending'
+                            ? ChevronUp
+                            : sortDirection(column.key) === 'descending'
+                              ? ChevronDown
+                              : ChevronsUpDown
+                        "
+                        :size="12"
+                        aria-hidden="true"
+                      />
+                    </button>
                   </th>
                   <th scope="col" class="num quote-spark">Gráfico 7d</th>
                   <th scope="col" class="row-actions" aria-label="Favoritos"></th>
@@ -574,7 +650,9 @@ watch(
                       >{{ pct(row[period.key]) }}</span
                     >
                   </td>
-                  <td class="num quote-volume muted">{{ money(row.asset.volume) }}</td>
+                  <td class="num quote-volume muted">
+                    {{ money(isCurrent(row.asset) ? row.asset.volume : null) }}
+                  </td>
                   <td class="num quote-spark"><WeeklySparkline :bars="row.recent" /></td>
                   <td class="row-actions">
                     <button

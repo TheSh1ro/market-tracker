@@ -200,6 +200,24 @@ test('exibe cotações com atraso, janelas com dados e amplitude e reserva o esp
   expect(overflow.page).toBeLessThanOrEqual(0)
   if (testInfo.project.name === 'mobile') expect(overflow.table).toBeGreaterThan(0)
   else expect(overflow.table).toBe(0)
+
+  const order = page.getByRole('combobox', { name: 'Ordenar por' })
+  const price = table.getByRole('columnheader', { name: 'Preço', exact: true })
+  await price.getByRole('button').click()
+  await expect(order).toHaveValue('price:desc')
+  await expect(price).toHaveAttribute('aria-sort', 'descending')
+  await expect(table.locator('th[aria-sort]')).toHaveCount(1)
+  await expect(table.getByRole('row').nth(1)).toContainText('PETR4')
+  await price.getByRole('button').click()
+  await expect(order).toHaveValue('price:asc')
+  await expect(table.getByRole('row').nth(1)).toContainText('VALE3')
+  await order.selectOption('changeWeek:asc')
+  await expect(table.getByRole('columnheader', { name: '7d', exact: true })).toHaveAttribute(
+    'aria-sort',
+    'ascending',
+  )
+  await expect(table.locator('th[aria-sort]')).toHaveCount(1)
+  await expect(table.getByRole('row').nth(1)).toContainText('PETR4')
 })
 
 test('conta fixa ativo e registra posição, venda e provento', async ({ page }) => {

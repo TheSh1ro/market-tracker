@@ -1,8 +1,19 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 const props = defineProps<{ symbol: string; enabled: boolean }>()
 const host = ref<HTMLElement>()
 const failed = ref(false)
+const theme = ref(document.documentElement.dataset.theme)
+let themeObserver: MutationObserver | undefined
+onMounted(() => {
+  themeObserver = new MutationObserver(() => {
+    theme.value = document.documentElement.dataset.theme
+  })
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme'],
+  })
+})
 let timeout: ReturnType<typeof setTimeout> | undefined
 let observer: MutationObserver | undefined
 
@@ -11,7 +22,7 @@ function cleanup() {
   observer?.disconnect()
 }
 watch(
-  () => [props.symbol, props.enabled],
+  () => [props.symbol, props.enabled, theme.value],
   async (_value, _previous, onCleanup) => {
     cleanup()
     failed.value = false
@@ -34,12 +45,14 @@ watch(
       symbol: 'BMFBOVESPA:' + props.symbol,
       interval: '15',
       timezone: 'America/Sao_Paulo',
-      theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+      theme: theme.value === 'dark' ? 'dark' : 'light',
       style: '3',
       locale: 'br',
       allow_symbol_change: false,
-      hide_side_toolbar: true,
+      hide_side_toolbar: false,
       autosize: true,
+      width: '100%',
+      height: '100%',
     })
     script.onerror = () => {
       if (current) failed.value = true
@@ -55,13 +68,19 @@ watch(
   },
   { immediate: true },
 )
-onBeforeUnmount(cleanup)
+onBeforeUnmount(() => {
+  cleanup()
+  themeObserver?.disconnect()
+})
 </script>
 <template>
   <template v-if="enabled">
     <div v-show="!failed" ref="host" class="tradingview-widget-container trading-chart"></div>
     <p v-if="failed" class="notice" role="status">
       Gráfico intradiário indisponível. Consulte os fechamentos abaixo.
+    </p>
+    <p class="chart-instruction">
+      Para comparar dois pontos, selecione Medir (régua na lateral) e arraste no gráfico.
     </p>
     <p class="chart-credit">
       <a

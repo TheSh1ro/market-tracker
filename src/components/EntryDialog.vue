@@ -102,7 +102,7 @@ defineExpose({ open })
             : editing
               ? 'Editar lançamento'
               : form?.kind === 'opening'
-                ? 'Cadastrar posição atual'
+                ? 'Adicionar lançamento'
                 : 'Adicionar lançamento'
         }}
       </h2>
@@ -149,6 +149,17 @@ defineExpose({ open })
               </option>
             </select></label
           >
+          <p class="entry-help">
+            {{
+              form.kind === 'opening'
+                ? 'Já tinha este ativo? Informe o saldo e o preço médio antes de começar o histórico.'
+                : form.kind === 'buy'
+                  ? 'Registre uma compra para somar à sua posição.'
+                  : form.kind === 'sell'
+                    ? 'Registre uma venda para reduzir sua posição.'
+                    : 'Registre o valor líquido do provento recebido.'
+            }}
+          </p>
           <label>Data<input v-model="form.date" type="date" :max="today()" required /></label>
           <template v-if="isTrade(form.kind)">
             <div class="entry-fields">

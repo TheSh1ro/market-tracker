@@ -1,14 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  ChartNoAxesCombined,
-  ChevronRight,
-  List,
-  Star,
-  TrendingUp,
-} from '@lucide/vue'
+import { ArrowLeft, ArrowUpRight, ChartNoAxesCombined, List, Star, TrendingUp } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import AssetBadge from '@/components/AssetBadge.vue'
 import AssetMark from '@/components/AssetMark.vue'
@@ -30,7 +22,7 @@ const route = useRoute()
 const router = useRouter()
 const query = ref('')
 const category = ref<AssetKind | 'all'>('all')
-const tab = ref<'high' | 'all' | 'pinned'>('high')
+const tab = ref<'high' | 'all' | 'pinned'>('all')
 const visibleCount = ref(20)
 const chartMode = ref<'intraday' | 'daily'>('intraday')
 const bars = ref<Bar[]>([])
@@ -130,7 +122,10 @@ watch(
     loadingDetails.value = true
     const [prices, metrics] = await Promise.allSettled([history(asset), fundamentals(asset)])
     if (!current) return
-    if (prices.status === 'fulfilled') bars.value = prices.value
+    if (prices.status === 'fulfilled') {
+      bars.value = prices.value
+      if (prices.value.length > 1) chartMode.value = 'daily'
+    }
     if (metrics.status === 'fulfilled') indicators.value = metrics.value
     detailsError.value = prices.status === 'rejected' || metrics.status === 'rejected'
     loadingDetails.value = false
@@ -141,26 +136,13 @@ watch(
 
 <template>
   <div v-if="!hasSymbol" class="market-view">
-    <section class="market-hero">
-      <div class="hero-copy">
-        <span class="hero-label"><span></span> Bolsa brasileira</span>
-        <h1>Mercado</h1>
-        <p>Pesquise ativos, acompanhe cotações e salve o que você quer monitorar.</p>
-        <AssetSearch v-model="query" />
+    <section class="market-overview">
+      <div>
+        <span class="eyebrow">B3 · BRASIL</span>
+        <h1>Mercado brasileiro</h1>
+        <p class="muted">Ações, fundos e índices em um só lugar.</p>
       </div>
-      <div class="hero-trend" aria-hidden="true">
-        <svg viewBox="0 0 500 245" preserveAspectRatio="xMidYMid slice">
-          <path
-            d="M0 210 51 190 89 203 132 150 175 164 215 117 251 130 301 71 338 90 381 47 424 62 469 14 505 25V245H0Z"
-            class="hero-fill"
-          />
-          <path
-            d="M0 210 51 190 89 203 132 150 175 164 215 117 251 130 301 71 338 90 381 47 424 62 469 14 505 25"
-            class="hero-line"
-            fill="none"
-          />
-        </svg>
-      </div>
+      <AssetSearch v-model="query" placeholder="Buscar por nome ou ticker" />
     </section>
 
     <p v-if="!supabase" class="notice demo-notice">
@@ -176,8 +158,9 @@ watch(
         v-for="asset in top"
         :key="asset.id"
         :to="'/mercado/' + asset.symbol"
-        class="panel quote-card"
+        class="quote-card"
       >
+        <small class="quote-rank">Destaque {{ top.indexOf(asset) + 1 }}</small>
         <div class="quote-card-title">
           <AssetMark :asset="asset" />
           <div>
@@ -277,9 +260,14 @@ watch(
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="asset in results.slice(0, visibleCount)" :key="asset.id">
+                <tr
+                  v-for="asset in results.slice(0, visibleCount)"
+                  :key="asset.id"
+                  class="asset-row"
+                  @click="router.push('/mercado/' + asset.symbol)"
+                >
                   <td>
-                    <RouterLink :to="'/mercado/' + asset.symbol" class="asset-link"
+                    <RouterLink :to="'/mercado/' + asset.symbol" class="asset-link" @click.stop
                       ><AssetMark :asset="asset" /><span
                         ><strong>{{ asset.symbol }}</strong
                         ><small>{{ asset.name }}</small></span
@@ -315,15 +303,10 @@ watch(
                       "
                       :aria-pressed="market.pinned.includes(asset.id)"
                       :disabled="market.pinBusy.includes(asset.id)"
-                      @click="pin(asset)"
+                      @click.stop="pin(asset)"
                     >
-                      <Star :size="18" /></button
-                    ><RouterLink
-                      :to="'/mercado/' + asset.symbol"
-                      class="icon-button detail-link"
-                      :aria-label="'Ver ' + asset.symbol"
-                      ><ChevronRight :size="17"
-                    /></RouterLink>
+                      <Star :size="18" />
+                    </button>
                   </td>
                 </tr>
               </tbody>
@@ -433,7 +416,7 @@ watch(
           tone="loading"
           message="Carregando fechamentos…"
         />
-        <PriceChart v-else-if="chartMode === 'daily' || bars.length > 0" :bars="bars" />
+        <PriceChart v-else-if="chartMode === 'daily'" :bars="bars" />
       </section>
       <section class="panel detail-panel">
         <h2>Dados do ativo</h2>

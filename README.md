@@ -34,3 +34,12 @@ Para carregar fechamentos, use `node scripts/import-prices.mjs <arquivo.json>` n
 Para atualizar os fundamentos, rode `node scripts/import-cvm.mjs dfp 2025`, `node scripts/import-cvm.mjs itr 2026` ou `node scripts/import-cvm.mjs fii 2026` com as mesmas variáveis de servidor. O vínculo vem do código CVM do emissor ou do CNPJ do fundo. O catálogo e os fechamentos podem ampliar a cobertura sem alterar dados históricos da carteira.
 
 As posições usam preço médio ponderado por custo de compra, incluindo taxas. A carteira registra operações e proventos manuais e exibe separadamente ganhos em aberto e realizados.
+
+
+### Interface e gráficos
+
+Os logos são carregados por ticker pelo CDN público `icons.brapi.dev`, documentado no campo `logourl` da [brapi](https://brapi.dev/docs/acoes). Não exige chave na interface; a cobertura depende do provedor. Imagens ausentes usam a sigla do ativo. O catálogo atual e as fontes de cotações não trazem logos.
+
+A linha inteira abre a ficha, e a estrela bloqueia a propagação do clique. A carteira usa uma única ação “Adicionar lançamento”; o tipo “Posição inicial” cadastra um saldo já existente, enquanto Compra/Venda registram operações e os demais tipos registram proventos.
+
+O gráfico de fechamentos permite arrastar entre dois pontos para calcular `(preço final / preço inicial - 1) × 100`, inclusive em sentido inverso. Enter marca o início, as setas navegam e Esc limpa a comparação. A série disponível continua limitada ao histórico importado; sem esse histórico, a ficha abre o intradiário do TradingView, que tem a ferramenta Medir na barra lateral. Os testes de interface usam dados e respostas simulados, sem gravar na carteira real.

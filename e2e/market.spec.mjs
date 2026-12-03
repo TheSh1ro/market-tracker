@@ -34,14 +34,29 @@ async function fixtures(page, signedIn = false) {
       )
     }, user)
   }
-  await page.route('**/s3.tradingview.com/**', (route) => route.abort())
+  await page.route('**/s3.tradingview.com/**', (route) =>
+    route.fulfill({
+      contentType: 'application/javascript',
+      body: `(() => { const host = document.currentScript?.parentElement; if (!host) return;
+      host.style.height = '100%';
+      const frame = document.createElement('iframe');
+      frame.title = 'advanced chart TradingView widget';
+      frame.style.height = '100%';
+      host.append(frame); })();`,
+    }),
+  )
   await page.route('https://market-tracker-test.supabase.co/**', async (route) => {
     const request = route.request()
     const endpoint = new URL(request.url()).pathname.split('/').at(-1)
     let data = []
     if (endpoint === 'settings') data = { external: { google: true } }
     if (endpoint === 'market_assets') data = [asset]
-    if (endpoint === 'daily_prices') data = [{ session_date: '2026-12-01', close: 120 }]
+    if (endpoint === 'daily_prices')
+      data = [
+        { session_date: '2026-12-01', close: 120 },
+        { session_date: '2026-11-30', close: 110 },
+        { session_date: '2026-11-27', close: 100 },
+      ]
     if (endpoint === 'watchlist_items') {
       if (request.method() === 'POST') pinned = true
       if (request.method() === 'DELETE') pinned = false
@@ -102,10 +117,15 @@ test('conta fixa ativo e registra posição, venda e provento', async ({ page })
   await page.goto('/mercado')
   await page.getByRole('button', { name: 'Fixar PETR4' }).click()
   await expect(page.getByRole('button', { name: 'Desafixar PETR4' })).toBeVisible()
+  await expect(page).toHaveURL(/\/mercado$/)
   await page.getByRole('button', { name: 'Fixados' }).click()
   await expect(page.getByRole('link', { name: 'PETR4 Petrobras', exact: true })).toBeVisible()
   await page.getByRole('link', { name: 'Minha carteira' }).click()
-  await page.getByRole('button', { name: 'Cadastrar posição atual' }).click()
+  await page.getByRole('button', { name: 'Adicionar lançamento' }).click()
+  await page
+    .getByRole('dialog')
+    .getByRole('combobox', { name: 'Tipo', exact: true })
+    .selectOption('opening')
   const form = page.getByRole('dialog')
   await form.getByRole('combobox', { name: 'Ativo', exact: true }).selectOption(asset.id)
   await form.getByLabel('Quantidade').fill('10')
@@ -134,4 +154,80 @@ test('tema escuro persiste após recarregar', async ({ page }) => {
   await page.getByRole('button', { name: 'Ativar tema escuro' }).click()
   await page.reload()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+})
+
+test('linha abre o ativo e gráfico compara dois pontos em ambas as direções', async ({ page }) => {
+  await fixtures(page)
+  await page.goto('/mercado')
+  await page.getByRole('cell', { name: 'R$ 120,00', exact: true }).click()
+  await expect(page).toHaveURL(/mercado\/PETR4$/)
+  const chart = page.getByRole('img', { name: 'Evolução dos preços de fechamento' })
+  await expect(chart).toBeVisible()
+  await chart.scrollIntoViewIfNeeded()
+  const bounds = await chart.boundingBox()
+  const start = { x: bounds.x + 12, y: bounds.y + 180 }
+  const end = { x: bounds.x + bounds.width - 78, y: bounds.y + 80 }
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  await page.mouse.move(end.x, end.y, { steps: 12 })
+  await page.mouse.up()
+  await expect(page.getByRole('status')).toContainText('+20,00%')
+  const next = await chart.boundingBox()
+  const nextEnd = { x: next.x + next.width - 78, y: next.y + 80 }
+  const nextStart = { x: next.x + 12, y: next.y + 180 }
+  await page.mouse.move(nextEnd.x, nextEnd.y)
+  await page.mouse.down()
+  await page.mouse.move(nextStart.x, nextStart.y, { steps: 12 })
+  await page.mouse.up()
+  await expect(page.getByRole('status')).toContainText('-16,67%')
+  await page.getByRole('button', { name: 'Limpar comparação' }).click()
+  await chart.focus()
+  await chart.press('Home')
+  await chart.press('Enter')
+  await chart.press('End')
+  await expect(page.getByRole('status')).toContainText('+20,00%')
+  await chart.press('Escape')
+  await expect(page.getByRole('button', { name: 'Limpar comparação' })).toHaveCount(0)
+})
+
+test('modal mantém busca em uma linha e ações acessíveis', async ({ page }) => {
+  await fixtures(page, true)
+  await page.goto('/carteira')
+  await page.getByRole('button', { name: 'Adicionar lançamento' }).click()
+  const dialog = page.getByRole('dialog')
+  const search = dialog.getByRole('searchbox')
+  const bounds = await search.boundingBox()
+  const wrapper = await search.locator('..').boundingBox()
+  expect(wrapper.height).toBeLessThan(60)
+  expect(bounds.width).toBeGreaterThan(wrapper.width / 2)
+  await search.fill('Petrobras')
+  await dialog.getByRole('combobox', { name: 'Tipo', exact: true }).selectOption('opening')
+  await expect(dialog.getByText('Já tinha este ativo?', { exact: false })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Salvar lançamento' })).toBeInViewport()
+  await dialog.getByRole('button', { name: 'Fechar', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+})
+
+test('widget mantém altura útil mesmo com estilo injetado pelo provedor', async ({
+  page,
+}, testInfo) => {
+  await fixtures(page)
+  await page.goto('/mercado/PETR4')
+  await expect(page.getByRole('img', { name: 'Evolução dos preços de fechamento' })).toBeVisible()
+  await page.getByRole('button', { name: 'Intradiário', exact: true }).click()
+  const frame = page.locator('.trading-chart iframe')
+  await expect(frame).toBeVisible()
+  const bounds = await frame.boundingBox()
+  expect(bounds.height).toBeGreaterThanOrEqual(testInfo.project.name === 'mobile' ? 440 : 540)
+})
+
+test('logo indisponível usa sigla sem imagem quebrada', async ({ page }) => {
+  await fixtures(page)
+  await page.route('https://icons.brapi.dev/**', (route) => route.abort())
+  await page.goto('/mercado')
+  const mark = page
+    .getByRole('link', { name: 'PETR4 Petrobras', exact: true })
+    .locator('.asset-mark')
+  await expect(mark).toHaveText('PE')
+  await expect(mark.locator('img')).toHaveCount(0)
 })

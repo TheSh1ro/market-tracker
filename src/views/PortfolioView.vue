@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { CirclePlus, Pencil, Plus, Trash2 } from '@lucide/vue'
+import { CirclePlus, Pencil, Trash2 } from '@lucide/vue'
 import AssetMark from '@/components/AssetMark.vue'
 import AssetBadge from '@/components/AssetBadge.vue'
 import EntryDialog from '@/components/EntryDialog.vue'
@@ -123,12 +123,6 @@ function edit(item: Tables<'portfolio_entries'>, remove = false) {
         <p class="muted">Posições, operações e proventos.</p>
       </div>
       <div class="actions">
-        <UiButton
-          variant="secondary"
-          :disabled="!market.assets.length"
-          @click="dialog?.open('opening')"
-          ><Plus :size="17" /> Cadastrar posição atual</UiButton
-        >
         <UiButton :disabled="!market.assets.length" @click="dialog?.open('buy')"
           ><CirclePlus :size="17" /> Adicionar lançamento</UiButton
         >

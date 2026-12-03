@@ -166,7 +166,7 @@ test('exibe cotações com atraso, janelas com dados e amplitude e reserva o esp
   )
   await page.goto('/mercado')
   const table = page.getByRole('table')
-  for (const label of ['Último preço', '1h', '24h', '7d', 'Gráfico 7d']) {
+  for (const label of ['Preço', '1h', '24h', '7d', 'Gráfico 7d']) {
     await expect(table.getByRole('columnheader', { name: label, exact: true })).toBeVisible()
   }
   const petro = table.getByRole('row', { name: /PETR4/ })

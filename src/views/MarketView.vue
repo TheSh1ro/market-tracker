@@ -515,7 +515,7 @@ watch(
                 <tr>
                   <th scope="col" class="quote-asset">Ativo</th>
                   <th scope="col" class="quote-kind">Classe</th>
-                  <th scope="col" class="num quote-last">Último preço</th>
+                  <th scope="col" class="num quote-last">Preço</th>
                   <th
                     v-for="period in periods"
                     :key="period.key"

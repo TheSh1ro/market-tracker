@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { z } from 'zod'
+import snapshot from './capital-agora-snapshot.json' with { type: 'json' }
 
 const symbols = [
   'BBAS3',
@@ -53,11 +54,12 @@ export default async function quotes(request: IncomingMessage, response: ServerR
         result.status === 'rejected' ? String(result.reason?.cause ?? result.reason) : 'OK',
       ),
     )
-    response.statusCode = 503
-    response.setHeader('Cache-Control', 'no-store')
-    response.end(JSON.stringify({ error: 'Fechamentos temporariamente indisponíveis.' }))
-    return
   }
+  const current = new Map(available.map((quote) => [quote.symbol, quote]))
+  const prices = snapshot.map((confirmed) => {
+    const remote = current.get(confirmed.symbol)
+    return remote && remote.session_date >= confirmed.session_date ? remote : confirmed
+  })
   response.setHeader('Cache-Control', 'public, max-age=300')
   response.setHeader(
     'Vercel-CDN-Cache-Control',
@@ -65,5 +67,5 @@ export default async function quotes(request: IncomingMessage, response: ServerR
       ? 'public, s-maxage=1800, stale-while-revalidate=3600'
       : 'public, s-maxage=300, stale-while-revalidate=1800',
   )
-  response.end(JSON.stringify(available))
+  response.end(JSON.stringify(prices))
 }

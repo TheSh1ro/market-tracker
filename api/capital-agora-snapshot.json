@@ -1,0 +1,56 @@
+[
+  {
+    "symbol": "BBAS3",
+    "session_date": "2026-11-27",
+    "close": 16.9,
+    "change_pct": 2.18
+  },
+  {
+    "symbol": "HGLG11",
+    "session_date": "2026-11-27",
+    "close": 146.3,
+    "change_pct": 0.9174311926605591
+  },
+  {
+    "symbol": "ITUB4",
+    "session_date": "2026-11-27",
+    "close": 42.73,
+    "change_pct": 0.4
+  },
+  {
+    "symbol": "PETR3",
+    "session_date": "2026-11-27",
+    "close": 47.55,
+    "change_pct": -3.14
+  },
+  {
+    "symbol": "PETR4",
+    "session_date": "2026-11-27",
+    "close": 42.14,
+    "change_pct": -2.43
+  },
+  {
+    "symbol": "TAEE11",
+    "session_date": "2026-11-27",
+    "close": 41.29,
+    "change_pct": -0.41
+  },
+  {
+    "symbol": "VALE3",
+    "session_date": "2026-11-27",
+    "close": 57.19,
+    "change_pct": -2.62
+  },
+  {
+    "symbol": "WEGE3",
+    "session_date": "2026-11-27",
+    "close": 49.87,
+    "change_pct": -2.9
+  },
+  {
+    "symbol": "XPML11",
+    "session_date": "2026-11-27",
+    "close": 90.25,
+    "change_pct": 5.555555555555555
+  }
+]

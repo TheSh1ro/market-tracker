@@ -150,9 +150,10 @@ const breadth = computed(() => {
     else flat++
   }
   const total = up + flat + down
-  return total ? { up, flat, down, total, shareUp: Math.round((100 * up) / total) } : null
+  return total ? { up, flat, down, shareUp: Math.round((100 * up) / total) } : null
 })
 const movementUniverse = 50
+const rankingLimit = 5
 const rankings = computed(() => {
   const { kind, assets } = rankingSelection.value
   const liquid = assets.slice(0, movementUniverse)
@@ -160,7 +161,7 @@ const rankings = computed(() => {
     {
       key: 'volume',
       label: kind === 'stock' ? 'Mais negociadas' : 'Mais negociados',
-      assets: liquid.slice(0, 3),
+      assets: liquid.slice(0, rankingLimit),
     },
     {
       key: 'gain',
@@ -168,7 +169,7 @@ const rankings = computed(() => {
       assets: liquid
         .filter((asset) => (asset.change_pct ?? 0) > 0)
         .sort((a, b) => (b.change_pct ?? 0) - (a.change_pct ?? 0) || compareByVolume(a, b))
-        .slice(0, 3),
+        .slice(0, rankingLimit),
     },
     {
       key: 'loss',
@@ -176,7 +177,7 @@ const rankings = computed(() => {
       assets: liquid
         .filter((asset) => (asset.change_pct ?? 0) < 0)
         .sort((a, b) => (a.change_pct ?? 0) - (b.change_pct ?? 0) || compareByVolume(a, b))
-        .slice(0, 3),
+        .slice(0, rankingLimit),
     },
   ].filter((ranking) => ranking.assets.length)
 })
@@ -342,8 +343,8 @@ watch(
         </div>
         <p>Pregão de {{ dateLabel(latest) }}</p>
       </div>
-      <div v-if="rankings.length" class="ranking-grid">
-        <section v-if="breadth" class="ranking-group breadth" aria-labelledby="breadth-title">
+      <section v-if="breadth" class="market-breadth" aria-labelledby="breadth-title">
+        <div class="breadth-summary">
           <h3 id="breadth-title">
             {{
               rankingSelection.kind === 'all' || rankingSelection.kind === 'stock'
@@ -351,29 +352,26 @@ watch(
                 : 'Amplitude da categoria'
             }}
           </h3>
-          <p>
-            {{ breadth.total }}
-            {{
-              breadth.total === 1
-                ? 'ativo com variação registrada'
-                : 'ativos com variação registrada'
-            }}
-            no fechamento
-          </p>
-          <div class="breadth-readout">
+          <p class="breadth-readout">
             <strong>{{ breadth.shareUp }}%</strong> em alta
-          </div>
-          <div class="breadth-bar" aria-hidden="true">
-            <span v-if="breadth.up" class="positive" :style="{ flexGrow: breadth.up }"></span>
-            <span v-if="breadth.flat" :style="{ flexGrow: breadth.flat }"></span>
-            <span v-if="breadth.down" class="negative" :style="{ flexGrow: breadth.down }"></span>
-          </div>
-          <div class="breadth-counts">
-            <span class="positive">{{ breadth.up }} altas</span>
-            <span class="muted">{{ breadth.flat }} estáveis</span>
-            <span class="negative">{{ breadth.down }} quedas</span>
-          </div>
-        </section>
+          </p>
+        </div>
+        <div class="breadth-bar" aria-hidden="true">
+          <span v-if="breadth.up" class="positive" :style="{ flexGrow: breadth.up }"></span>
+          <span v-if="breadth.flat" :style="{ flexGrow: breadth.flat }"></span>
+          <span v-if="breadth.down" class="negative" :style="{ flexGrow: breadth.down }"></span>
+        </div>
+        <p class="breadth-counts">
+          <span class="positive">{{ breadth.up }} {{ breadth.up === 1 ? 'alta' : 'altas' }}</span>
+          <span class="muted"
+            >{{ breadth.flat }} {{ breadth.flat === 1 ? 'estável' : 'estáveis' }}</span
+          >
+          <span class="negative"
+            >{{ breadth.down }} {{ breadth.down === 1 ? 'queda' : 'quedas' }}</span
+          >
+        </p>
+      </section>
+      <div v-if="rankings.length" class="ranking-grid">
         <section v-for="ranking in rankings" :key="ranking.key" class="ranking-group">
           <h3>{{ ranking.label }}</h3>
           <p>

@@ -428,8 +428,8 @@ main.container {
   grid-template-columns: 12px auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 9px;
-  min-height: 47px;
-  padding-block: 6px;
+  min-height: 42px;
+  padding-block: 4px;
   color: var(--text);
   text-decoration: none;
   font-size: 0.82rem;
@@ -473,22 +473,39 @@ main.container {
 .ranking-value[data-metric='loss'] {
   color: var(--negative);
 }
-.breadth-readout {
-  margin-top: 19px;
-  color: var(--muted);
+.market-breadth {
+  display: grid;
+  grid-template-columns: auto minmax(64px, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding-block: 10px;
+  margin-bottom: 12px;
+  border-block: 1px solid var(--border);
+}
+.breadth-summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+.breadth-summary h3 {
+  margin: 0;
   font-size: 0.85rem;
 }
+.breadth-readout {
+  color: var(--muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
 .breadth-readout strong {
-  margin-right: 3px;
-  font-size: 1.85rem;
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 .breadth-bar {
   display: flex;
   gap: 2px;
-  height: 7px;
-  margin-block: 10px;
+  height: 6px;
   overflow: hidden;
   border-radius: 4px;
 }
@@ -505,9 +522,9 @@ main.container {
 .breadth-counts {
   display: flex;
   justify-content: space-between;
-  gap: 6px;
-  margin-bottom: 8px;
-  font-size: 0.76rem;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
 }
 .breadth-counts .positive,
@@ -527,6 +544,12 @@ main.container {
   }
   .ranking-group {
     scroll-snap-align: start;
+  }
+}
+@media (max-width: 640px) {
+  .market-breadth {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
   }
 }
 .asset-mark {

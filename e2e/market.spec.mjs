@@ -180,7 +180,7 @@ test('exibe cotações com atraso, janelas com dados e amplitude e reserva o esp
   await expect(valeRow.locator('.change').first()).toHaveText('—')
   await expect(otherRow).toContainText(/R\$\s120,00/)
   await expect(page.getByText('33% em alta')).toBeVisible()
-  await expect(page.getByText('1 estáveis')).toBeVisible()
+  await expect(page.getByText('1 estável')).toBeVisible()
   expect(new URL((await batched).url()).searchParams.get('instrument_id')).toContain('vale')
   const overflow = await page.evaluate(() => ({
     gutter: getComputedStyle(document.documentElement).scrollbarGutter,
@@ -320,7 +320,7 @@ test('Mercado abre nas ações mais negociadas e a busca encontra outras classes
 }) => {
   const item = (symbol, fields) => ({ ...asset, id: symbol, symbol, name: symbol, ...fields })
   const liquid = Array.from({ length: 48 }, (_, i) =>
-    item('LIQ' + (i + 10), { volume: 1500, change_pct: 0, close: 10 }),
+    item('LIQ' + (i + 10), { volume: 1500, change_pct: i < 12 ? i - 6 : 0, close: 10 }),
   )
   await fixtures(page, false, [
     item('AAA3', { close: null, volume: null, change_pct: null, session_date: null }),
@@ -347,6 +347,9 @@ test('Mercado abre nas ações mais negociadas e a busca encontra outras classes
   await expect(table).not.toContainText('BOVA11')
   const rankings = page.getByRole('region', { name: 'Destaques das ações' })
   await expect(rankings.getByRole('heading', { name: 'Mais negociadas' })).toBeVisible()
+  for (const list of await rankings.getByRole('list').all()) {
+    await expect(list.getByRole('listitem')).toHaveCount(5)
+  }
   await expect(rankings.getByRole('list').nth(1)).toContainText('PETR4')
   await expect(rankings.getByRole('list').nth(2)).toContainText('VALE3')
   await expect(rankings).not.toContainText(/ABEV3|STALE3|BOVA11/)

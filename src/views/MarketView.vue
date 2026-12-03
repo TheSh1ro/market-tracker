@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ArrowLeft, ChartNoAxesCombined, List, Star } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import AssetBadge from '@/components/AssetBadge.vue'
@@ -9,12 +9,27 @@ import PriceChart from '@/components/PriceChart.vue'
 import StatusPanel from '@/components/StatusPanel.vue'
 import TradingChart from '@/components/TradingChart.vue'
 import UiButton from '@/components/UiButton.vue'
+import WeeklySparkline from '@/components/WeeklySparkline.vue'
 import { useAuth } from '@/stores/auth'
 import { capitalAgoraSource, capitalAgoraUrl } from '@/market/closingQuotes'
 import { useMarket } from '@/stores/market'
 import { supabase } from '@/client'
 import { dateLabel, money, pct, quotePrice, type Asset, type AssetKind } from '@/domain'
-import { filterAssets, fundamentals, history, type Bar, type Fundamental } from '@/market/api'
+import {
+  filterAssets,
+  fundamentals,
+  history,
+  recentHistory,
+  type Bar,
+  type Fundamental,
+} from '@/market/api'
+import {
+  marketRow,
+  marketSnapshot,
+  offsetDay,
+  quoteRefreshMs,
+  type MarketSnapshot,
+} from '@/market/marketQuotes'
 
 const market = useMarket()
 const auth = useAuth()
@@ -32,6 +47,10 @@ const bars = ref<Bar[]>([])
 const indicators = ref<Fundamental[]>([])
 const loadingDetails = ref(false)
 const detailsError = ref(false)
+const snapshot = shallowRef<MarketSnapshot>()
+const series = shallowRef(new Map<string, Bar[]>())
+let seriesDay: string | null = null
+let refreshTimer: ReturnType<typeof setInterval> | undefined
 const indicatorNames: Record<string, string> = {
   revenue: 'Receita',
   net_income: 'Lucro líquido',
@@ -57,6 +76,19 @@ const categories: [AssetKind | 'all', string][] = [
 const tabs = [
   { id: 'all', label: 'Ativos', icon: List },
   { id: 'pinned', label: 'Fixados', icon: Star },
+] as const
+const periods = [
+  {
+    key: 'changeHour',
+    label: '1h',
+    title: 'Variação em cerca de uma hora quando há dados intradiários',
+  },
+  { key: 'changeDay', label: '24h', title: 'Variação em relação ao fechamento do pregão anterior' },
+  {
+    key: 'changeWeek',
+    label: '7d',
+    title: 'Variação em relação ao último fechamento disponível até sete dias antes',
+  },
 ] as const
 const detail = computed(() =>
   market.assets.find((asset) => asset.symbol === String(route.params.symbol).toUpperCase()),
@@ -96,6 +128,20 @@ const tradedStocks = computed(() =>
     )
     .sort(compareByVolume),
 )
+
+const breadth = computed(() => {
+  let up = 0
+  let flat = 0
+  let down = 0
+  for (const { change_pct } of tradedStocks.value) {
+    if (change_pct === null) continue
+    if (change_pct > 0) up++
+    else if (change_pct < 0) down++
+    else flat++
+  }
+  const total = up + flat + down
+  return total ? { up, flat, down, total, shareUp: Math.round((100 * up) / total) } : null
+})
 const movementUniverse = 50
 const rankings = computed(() => {
   const liquid = tradedStocks.value.slice(0, movementUniverse)
@@ -148,6 +194,14 @@ const results = computed(() => {
   })
 })
 
+const visibleAssets = computed(() => results.value.slice(0, visibleCount.value))
+const rows = computed(() =>
+  visibleAssets.value.map((asset) =>
+    marketRow(asset, latest.value, snapshot.value, series.value.get(asset.id) ?? []),
+  ),
+)
+const hasDelayedQuotes = computed(() => rows.value.some((row) => row.quote))
+
 watch([searching, tab], () => {
   const browsing = !searching.value && tab.value === 'all'
   category.value = browsing ? 'stock' : 'all'
@@ -160,7 +214,50 @@ watch(category, () => {
 watch([query, category, tab, sector, order], () => {
   visibleCount.value = 20
 })
-onMounted(() => market.load())
+async function refreshMarket() {
+  if (hasSymbol.value || document.hidden) return
+  void market.load()
+  if (supabase) snapshot.value = await marketSnapshot()
+}
+
+onMounted(() => {
+  if (hasSymbol.value) void market.load()
+  else void refreshMarket()
+  refreshTimer = setInterval(refreshMarket, quoteRefreshMs)
+  document.addEventListener('visibilitychange', refreshMarket)
+})
+onBeforeUnmount(() => {
+  clearInterval(refreshTimer)
+  document.removeEventListener('visibilitychange', refreshMarket)
+})
+watch(hasSymbol, (showingDetail) => {
+  if (!showingDetail) void refreshMarket()
+})
+
+watch([visibleAssets, latest, hasSymbol], async ([assets, day, showingDetail], _old, onCleanup) => {
+  if (showingDetail || !day || !supabase) return
+  if (seriesDay !== day) {
+    seriesDay = day
+    series.value = new Map()
+  }
+  const ids = assets.filter((asset) => !series.value.has(asset.id)).map((asset) => asset.id)
+  if (!ids.length) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    // Keep each request below PostgREST's row limit and within URL size limits.
+    for (let start = 0; start < ids.length; start += 20) {
+      const batch = ids.slice(start, start + 20)
+      const prices = await recentHistory(batch, offsetDay(day, -11), day, controller.signal)
+      if (controller.signal.aborted) return
+      const groups = new Map<string, Bar[]>(batch.map((id) => [id, []]))
+      for (const price of prices) groups.get(price.instrument_id)?.push(price)
+      series.value = new Map([...series.value, ...groups])
+    }
+  } catch {
+    // The catalog and latest quotes remain usable when the history request fails.
+  }
+})
 
 async function pin(asset: Asset) {
   if (!auth.user) {
@@ -230,6 +327,23 @@ watch(
         <p>Pregão de {{ dateLabel(latest) }}</p>
       </div>
       <div class="ranking-grid">
+        <section v-if="breadth" class="ranking-group breadth" aria-labelledby="breadth-title">
+          <h3 id="breadth-title">Amplitude do mercado</h3>
+          <p>{{ breadth.total }} ações com variação no fechamento</p>
+          <div class="breadth-readout">
+            <strong>{{ breadth.shareUp }}%</strong> em alta
+          </div>
+          <div class="breadth-bar" aria-hidden="true">
+            <span v-if="breadth.up" class="positive" :style="{ flexGrow: breadth.up }"></span>
+            <span v-if="breadth.flat" :style="{ flexGrow: breadth.flat }"></span>
+            <span v-if="breadth.down" class="negative" :style="{ flexGrow: breadth.down }"></span>
+          </div>
+          <div class="breadth-counts">
+            <span class="positive">{{ breadth.up }} altas</span>
+            <span class="muted">{{ breadth.flat }} estáveis</span>
+            <span class="negative">{{ breadth.down }} quedas</span>
+          </div>
+        </section>
         <section v-for="ranking in rankings" :key="ranking.key" class="ranking-group">
           <h3>{{ ranking.label }}</h3>
           <p>
@@ -276,11 +390,16 @@ watch(
                     : 'Ativos da B3'
             }}
           </h2>
-          <p v-if="latest" class="muted">Último pregão com cotações: {{ dateLabel(latest) }}</p>
+          <p v-if="latest" class="muted">Fechamento B3 de {{ dateLabel(latest) }}</p>
           <p v-else-if="market.assets.length" class="muted">
             Fechamentos ainda indisponíveis. Consulte o gráfico na ficha do ativo.
           </p>
         </div>
+        <p v-if="hasDelayedQuotes" class="market-quote-source muted">
+          Últimos preços via
+          <a href="https://brapi.dev/" target="_blank" rel="noopener noreferrer">brapi</a> · com
+          atraso
+        </p>
       </div>
       <div class="panel market-panel">
         <div class="market-controls">
@@ -359,63 +478,101 @@ watch(
           "
         />
         <template v-else>
-          <div class="table-scroll">
-            <table class="data-table">
+          <div class="table-scroll" role="region" aria-label="Cotações dos ativos" tabindex="0">
+            <table class="data-table quote-table">
               <thead>
                 <tr>
-                  <th>Ativo</th>
-                  <th>Classe</th>
-                  <th class="num">Fechamento</th>
-                  <th class="num">Variação</th>
-                  <th class="num volume">Volume (R$)</th>
-                  <th class="row-actions"><span class="sr-only">Ações</span></th>
+                  <th scope="col" class="quote-asset">Ativo</th>
+                  <th scope="col" class="quote-kind">Classe</th>
+                  <th scope="col" class="num quote-last">Último preço</th>
+                  <th
+                    v-for="period in periods"
+                    :key="period.key"
+                    scope="col"
+                    class="num quote-change"
+                    :title="period.title"
+                  >
+                    {{ period.label }}
+                  </th>
+                  <th
+                    scope="col"
+                    class="num quote-volume"
+                    title="Volume financeiro no último fechamento disponível"
+                  >
+                    Volume (R$)
+                  </th>
+                  <th scope="col" class="num quote-spark">Gráfico 7d</th>
+                  <th scope="col" class="row-actions" aria-label="Favoritos"></th>
                 </tr>
               </thead>
               <tbody>
                 <tr
-                  v-for="asset in results.slice(0, visibleCount)"
-                  :key="asset.id"
+                  v-for="row in rows"
+                  :key="row.asset.id"
                   class="asset-row"
-                  @click="router.push('/mercado/' + asset.symbol)"
+                  @click="router.push('/mercado/' + row.asset.symbol)"
                 >
-                  <td>
-                    <RouterLink :to="'/mercado/' + asset.symbol" class="asset-link" @click.stop
-                      ><AssetMark :asset="asset" /><span
-                        ><strong>{{ asset.symbol }}</strong
-                        ><small>{{ asset.name }}</small></span
+                  <td class="quote-asset">
+                    <RouterLink :to="'/mercado/' + row.asset.symbol" class="asset-link" @click.stop
+                      ><AssetMark :asset="row.asset" /><span
+                        ><strong>{{ row.asset.symbol }}</strong
+                        ><small :title="row.asset.name">{{ row.asset.name }}</small></span
                       ></RouterLink
                     >
                   </td>
-                  <td><AssetBadge :kind="asset.kind" /></td>
-                  <td class="num quote">
-                    <strong>{{ quotePrice(asset.close) }}</strong
-                    ><small v-if="asset.session_date && !asset.is_latest_session">{{
-                      dateLabel(asset.session_date)
+                  <td class="quote-kind"><AssetBadge :kind="row.asset.kind" /></td>
+                  <td
+                    class="num quote"
+                    :title="
+                      !row.quote && row.asset.session_date
+                        ? 'Fechamento de ' + dateLabel(row.asset.session_date)
+                        : undefined
+                    "
+                  >
+                    <strong>{{ quotePrice(row.price) }}</strong>
+                    <small
+                      v-if="row.quote"
+                      :title="
+                        row.quote.time
+                          ? 'Horário da cotação em Brasília · brapi'
+                          : 'Cotação brapi sem horário individual'
+                      "
+                    >
+                      {{ row.quote.time ?? 'brapi' }}
+                    </small>
+                    <small v-else-if="row.asset.session_date && !isCurrent(row.asset)">{{
+                      dateLabel(row.asset.session_date)
                     }}</small>
                   </td>
-                  <td class="num">
+                  <td v-for="period in periods" :key="period.key" class="num">
                     <span
                       class="change"
                       :class="{
-                        positive: (asset.change_pct ?? 0) > 0,
-                        negative: (asset.change_pct ?? 0) < 0,
+                        positive: (row[period.key] ?? 0) > 0,
+                        negative: (row[period.key] ?? 0) < 0,
+                        muted: row[period.key] === null,
                       }"
-                      >{{ pct(asset.change_pct) }}</span
+                      :title="
+                        row[period.key] === null
+                          ? 'Dados insuficientes para o período'
+                          : period.title
+                      "
+                      >{{ pct(row[period.key]) }}</span
                     >
                   </td>
-                  <td class="num volume muted">
-                    {{ money(asset.volume) }}
-                  </td>
+                  <td class="num quote-volume muted">{{ money(row.asset.volume) }}</td>
+                  <td class="num quote-spark"><WeeklySparkline :bars="row.recent" /></td>
                   <td class="row-actions">
                     <button
                       class="icon-button star"
                       type="button"
                       :aria-label="
-                        (market.pinned.includes(asset.id) ? 'Desafixar ' : 'Fixar ') + asset.symbol
+                        (market.pinned.includes(row.asset.id) ? 'Desafixar ' : 'Fixar ') +
+                        row.asset.symbol
                       "
-                      :aria-pressed="market.pinned.includes(asset.id)"
-                      :disabled="market.pinBusy.includes(asset.id)"
-                      @click.stop="pin(asset)"
+                      :aria-pressed="market.pinned.includes(row.asset.id)"
+                      :disabled="market.pinBusy.includes(row.asset.id)"
+                      @click.stop="pin(row.asset)"
                     >
                       <Star :size="18" />
                     </button>
@@ -425,7 +582,7 @@ watch(
             </table>
           </div>
           <div class="table-foot">
-            <span>{{ Math.min(visibleCount, results.length) }} de {{ results.length }} ativos</span
+            <span>{{ rows.length }} de {{ results.length }} ativos</span
             ><UiButton
               v-if="visibleCount < results.length"
               variant="secondary"

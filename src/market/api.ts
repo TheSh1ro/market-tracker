@@ -83,6 +83,25 @@ export async function history(asset: Asset): Promise<Bar[]> {
   return data.reverse()
 }
 
+export async function recentHistory(
+  ids: string[],
+  from: string,
+  through: string,
+  signal: AbortSignal,
+) {
+  if (!supabase || !ids.length) return []
+  const { data, error } = await supabase
+    .from('daily_prices')
+    .select('instrument_id,session_date,close')
+    .in('instrument_id', ids)
+    .gte('session_date', from)
+    .lte('session_date', through)
+    .order('session_date')
+    .abortSignal(signal)
+  if (error) throw error
+  return data
+}
+
 export async function fundamentals(asset: Asset): Promise<Fundamental[]> {
   if (!supabase) return []
   const query = supabase

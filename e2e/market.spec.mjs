@@ -18,9 +18,16 @@ const asset = {
   is_latest_session: true,
   active: true,
 }
-async function fixtures(page, signedIn = false, assets = [asset]) {
+async function fixtures(page, signedIn = false, assets = [asset], quotes = {}) {
   let pinned = false
   let entries = []
+  await page.route('https://brapi.dev/api/quote/**', (route) =>
+    route.fulfill({
+      json: route.request().url().includes('/list?')
+        ? { stocks: quotes.listed ?? [], hasNextPage: false }
+        : { results: quotes.timed ?? [] },
+    }),
+  )
   if (signedIn) {
     await page.addInitScript((account) => {
       localStorage.setItem(
@@ -47,16 +54,20 @@ async function fixtures(page, signedIn = false, assets = [asset]) {
   )
   await page.route('https://market-tracker-test.supabase.co/**', async (route) => {
     const request = route.request()
-    const endpoint = new URL(request.url()).pathname.split('/').at(-1)
+    const url = new URL(request.url())
+    const endpoint = url.pathname.split('/').at(-1)
     let data = []
     if (endpoint === 'settings') data = { external: { google: true } }
     if (endpoint === 'market_assets') data = assets
-    if (endpoint === 'daily_prices')
-      data = [
-        { session_date: '2026-12-01', close: 120 },
-        { session_date: '2026-11-30', close: 110 },
-        { session_date: '2026-11-27', close: 100 },
-      ]
+    if (endpoint === 'daily_prices') {
+      data = url.searchParams.get('select').startsWith('instrument_id')
+        ? (quotes.recent ?? [])
+        : [
+            { session_date: '2026-12-01', close: 120 },
+            { session_date: '2026-11-30', close: 110 },
+            { session_date: '2026-11-27', close: 100 },
+          ]
+    }
     if (endpoint === 'watchlist_items') {
       if (request.method() === 'POST') pinned = true
       if (request.method() === 'DELETE') pinned = false
@@ -110,6 +121,76 @@ test('visitante pesquisa, abre histórico e encontra o login ao fixar', async ({
   await page.getByRole('button', { name: 'Fixar ativo' }).click()
   await expect(page).toHaveURL(/\/login\?voltar=/)
   await expect(page.getByRole('button', { name: 'Continuar com Google' })).toBeEnabled()
+})
+
+test('exibe cotações com atraso, janelas com dados e amplitude e reserva o espaço da scrollbar', async ({
+  page,
+}, testInfo) => {
+  const day = '2026-12-02'
+  const updated = '2026-12-03T17:34:00Z'
+  const vale = { ...asset, id: 'vale', symbol: 'VALE3', name: 'Vale', close: 100, change_pct: -4 }
+  const other = { ...asset, id: 'bbas', symbol: 'BBAS3', name: 'Banco do Brasil', change_pct: 0 }
+  await page.clock.setFixedTime(new Date(updated))
+  await fixtures(
+    page,
+    false,
+    [asset, vale, other].map((item) => ({ ...item, session_date: day })),
+    {
+      listed: [
+        { stock: 'VALE3', close: 103, change: 3, volume: 1500 },
+        { stock: 'BBAS3', close: 55, change: 2, volume: 1500 },
+      ],
+      timed: [
+        {
+          symbol: 'PETR4',
+          regularMarketPrice: 126,
+          regularMarketChangePercent: 5,
+          regularMarketTime: updated,
+          historicalDataPrice: [{ date: Date.parse('2026-12-03T16:15:00Z') / 1000, close: 124 }],
+        },
+      ],
+      recent: [
+        { instrument_id: asset.id, session_date: '2026-11-26', close: 112 },
+        { instrument_id: asset.id, session_date: '2026-11-30', close: 116 },
+        { instrument_id: asset.id, session_date: day, close: 120 },
+      ],
+    },
+  )
+  const batched = page.waitForRequest(
+    (request) =>
+      request.url().includes('daily_prices') &&
+      new URL(request.url()).searchParams.get('instrument_id')?.startsWith('in.'),
+  )
+  await page.goto('/mercado')
+  const table = page.getByRole('table')
+  for (const label of ['Último preço', '1h', '24h', '7d', 'Gráfico 7d']) {
+    await expect(table.getByRole('columnheader', { name: label, exact: true })).toBeVisible()
+  }
+  const petro = table.getByRole('row', { name: /PETR4/ })
+  const valeRow = table.getByRole('row', { name: /VALE3/ })
+  const otherRow = table.getByRole('row', { name: /BBAS3/ })
+  await expect(petro).toContainText(/R\$\s126,00/)
+  await expect(petro).toContainText('+1,61%')
+  await expect(petro).toContainText('+5,00%')
+  await expect(petro).toContainText('+12,50%')
+  await expect(petro.getByRole('img', { name: 'Evolução do preço em 7 dias' })).toHaveCount(1)
+  await expect(valeRow).toContainText(/R\$\s103,00/)
+  await expect(valeRow.locator('.change').first()).toHaveText('—')
+  await expect(otherRow).toContainText(/R\$\s120,00/)
+  await expect(page.getByText('33% em alta')).toBeVisible()
+  await expect(page.getByText('1 estáveis')).toBeVisible()
+  expect(new URL((await batched).url()).searchParams.get('instrument_id')).toContain('vale')
+  const overflow = await page.evaluate(() => ({
+    gutter: getComputedStyle(document.documentElement).scrollbarGutter,
+    page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    table:
+      document.querySelector('.table-scroll').scrollWidth -
+      document.querySelector('.table-scroll').clientWidth,
+  }))
+  expect(overflow.gutter).toBe('stable')
+  expect(overflow.page).toBeLessThanOrEqual(0)
+  if (testInfo.project.name === 'mobile') expect(overflow.table).toBeGreaterThan(0)
+  else expect(overflow.table).toBe(0)
 })
 
 test('conta fixa ativo e registra posição, venda e provento', async ({ page }) => {

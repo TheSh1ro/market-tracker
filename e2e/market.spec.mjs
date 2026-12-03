@@ -175,6 +175,8 @@ test('exibe cotações com atraso, janelas com dados e amplitude e reserva o esp
   await expect(petro).toContainText('+12,50%')
   await expect(petro.getByRole('img', { name: 'Evolução do preço em 7 dias' })).toHaveCount(1)
   await expect(valeRow).toContainText(/R\$\s103,00/)
+  await expect(valeRow.getByText('Sem horário', { exact: true })).toBeVisible()
+  await expect(petro.getByText('14:34', { exact: true })).toBeVisible()
   await expect(valeRow.locator('.change').first()).toHaveText('—')
   await expect(otherRow).toContainText(/R\$\s120,00/)
   await expect(page.getByText('33% em alta')).toBeVisible()

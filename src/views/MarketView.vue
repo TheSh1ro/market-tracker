@@ -535,10 +535,10 @@ watch(
                       :title="
                         row.quote.time
                           ? 'Horário da cotação em Brasília · brapi'
-                          : 'Cotação brapi sem horário individual'
+                          : 'A fonte não informou o horário desta cotação'
                       "
                     >
-                      {{ row.quote.time ?? 'brapi' }}
+                      {{ row.quote.time ?? 'Sem horário' }}
                     </small>
                     <small v-else-if="row.asset.session_date && !isCurrent(row.asset)">{{
                       dateLabel(row.asset.session_date)

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { ArrowLeft, ArrowUpRight, ChartNoAxesCombined, List, Star, TrendingUp } from '@lucide/vue'
+import { ArrowLeft, ChartNoAxesCombined, List, Star } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import AssetBadge from '@/components/AssetBadge.vue'
 import AssetMark from '@/components/AssetMark.vue'
@@ -13,7 +13,7 @@ import { useAuth } from '@/stores/auth'
 import { capitalAgoraSource, capitalAgoraUrl } from '@/market/closingQuotes'
 import { useMarket } from '@/stores/market'
 import { supabase } from '@/client'
-import { dateLabel, money, pct, units, type Asset, type AssetKind } from '@/domain'
+import { dateLabel, money, pct, quotePrice, type Asset, type AssetKind } from '@/domain'
 import { filterAssets, fundamentals, history, type Bar, type Fundamental } from '@/market/api'
 
 const market = useMarket()
@@ -21,10 +21,11 @@ const auth = useAuth()
 const route = useRoute()
 const router = useRouter()
 const query = ref('')
-const category = ref<AssetKind | 'all'>('all')
+const category = ref<AssetKind | 'all'>('stock')
 const sector = ref('')
-const order = ref<'ticker' | 'volume' | 'gain' | 'loss'>('ticker')
-const tab = ref<'high' | 'all' | 'pinned'>('all')
+const order = ref<'ticker' | 'volume' | 'gain' | 'loss'>('volume')
+const tab = ref<'all' | 'pinned'>('all')
+const searching = computed(() => Boolean(query.value.trim()))
 const visibleCount = ref(20)
 const chartMode = ref<'intraday' | 'daily'>('intraday')
 const bars = ref<Bar[]>([])
@@ -44,8 +45,8 @@ const indicatorHelp: Record<string, string> = {
   book_value_per_share: 'Patrimônio líquido dividido pelo número de cotas.',
 }
 const categories: [AssetKind | 'all', string][] = [
-  ['all', 'Todos'],
   ['stock', 'Ações'],
+  ['all', 'Todos'],
   ['unit', 'Units'],
   ['fii', 'FIIs'],
   ['fiagro', 'FIAGROs'],
@@ -54,8 +55,7 @@ const categories: [AssetKind | 'all', string][] = [
   ['bdr', 'BDRs'],
 ]
 const tabs = [
-  { id: 'high', label: 'Em alta', icon: TrendingUp },
-  { id: 'all', label: 'Todos os ativos', icon: List },
+  { id: 'all', label: 'Ativos', icon: List },
   { id: 'pinned', label: 'Fixados', icon: Star },
 ] as const
 const detail = computed(() =>
@@ -69,47 +69,98 @@ const latest = computed(() =>
     null,
   ),
 )
+const compactMoney = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+  notation: 'compact',
+  maximumFractionDigits: 1,
+})
+
+function isCurrent(asset: Asset) {
+  return latest.value !== null && asset.session_date === latest.value
+}
+
+function compareByVolume(a: Asset, b: Asset) {
+  return (b.volume ?? 0) - (a.volume ?? 0) || a.symbol.localeCompare(b.symbol)
+}
+
+const tradedStocks = computed(() =>
+  market.assets
+    .filter(
+      (asset) =>
+        asset.active &&
+        asset.kind === 'stock' &&
+        isCurrent(asset) &&
+        asset.close !== null &&
+        (asset.volume ?? 0) > 0,
+    )
+    .sort(compareByVolume),
+)
+const movementUniverse = 50
+const rankings = computed(() => {
+  const liquid = tradedStocks.value.slice(0, movementUniverse)
+  return [
+    { key: 'volume', label: 'Mais negociadas', assets: liquid.slice(0, 3) },
+    {
+      key: 'gain',
+      label: 'Maiores altas',
+      assets: liquid
+        .filter((asset) => (asset.change_pct ?? 0) > 0)
+        .sort((a, b) => (b.change_pct ?? 0) - (a.change_pct ?? 0) || compareByVolume(a, b))
+        .slice(0, 3),
+    },
+    {
+      key: 'loss',
+      label: 'Maiores quedas',
+      assets: liquid
+        .filter((asset) => (asset.change_pct ?? 0) < 0)
+        .sort((a, b) => (a.change_pct ?? 0) - (b.change_pct ?? 0) || compareByVolume(a, b))
+        .slice(0, 3),
+    },
+  ].filter((ranking) => ranking.assets.length)
+})
+
+const pool = computed(() =>
+  market.assets.filter(
+    (asset) =>
+      (category.value === 'all' || asset.kind === category.value) &&
+      (tab.value === 'pinned' ? market.pinned.includes(asset.id) : asset.active),
+  ),
+)
 const sectors = computed(() =>
-  [
-    ...new Set(
-      market.assets.flatMap((asset) => (asset.active && asset.sector ? [asset.sector] : [])),
-    ),
-  ].sort((a, b) => a.localeCompare(b, 'pt-BR')),
+  [...new Set(pool.value.flatMap((asset) => (asset.sector ? [asset.sector] : [])))].sort((a, b) =>
+    a.localeCompare(b, 'pt-BR'),
+  ),
 )
 const results = computed(() => {
-  const assets = filterAssets(market.assets, query.value, category.value)
-    .filter((asset) => !sector.value || asset.sector === sector.value)
-    .filter((asset) => (tab.value === 'pinned' ? market.pinned.includes(asset.id) : asset.active))
-  if (tab.value !== 'high' || query.value.trim()) {
-    if (order.value === 'ticker') return assets
-    const metric = order.value === 'volume' ? 'volume' : 'change_pct'
-    const direction = order.value === 'loss' ? 1 : -1
-    return assets.sort((a, b) => {
-      const left = a.is_latest_session ? a[metric] : null
-      const right = b.is_latest_session ? b[metric] : null
-      if (left === null) return right === null ? 0 : 1
-      if (right === null) return -1
-      return direction * (left - right)
-    })
-  }
-  return assets
-    .filter((asset) => asset.is_latest_session && (asset.change_pct ?? 0) > 0 && asset.volume !== 0)
-    .sort((a, b) => (b.change_pct ?? 0) - (a.change_pct ?? 0) || a.symbol.localeCompare(b.symbol))
-    .slice(0, 10)
+  const assets = filterAssets(pool.value, query.value, 'all').filter(
+    (asset) => !sector.value || asset.sector === sector.value,
+  )
+  if (order.value === 'ticker') return assets
+  const metric = order.value === 'volume' ? 'volume' : 'change_pct'
+  const direction = order.value === 'loss' ? 1 : -1
+  return assets.sort((a, b) => {
+    const left = isCurrent(a) ? a[metric] : null
+    const right = isCurrent(b) ? b[metric] : null
+    if (left === null) return right === null ? 0 : 1
+    if (right === null) return -1
+    return direction * (left - right)
+  })
 })
-const top = computed(() =>
-  [...market.assets]
-    .filter((a) => a.active && a.is_latest_session && (a.change_pct ?? 0) > 0 && a.volume !== 0)
-    .sort((a, b) => (b.change_pct ?? 0) - (a.change_pct ?? 0) || a.symbol.localeCompare(b.symbol))
-    .slice(0, 3),
-)
+
+watch([searching, tab], () => {
+  const browsing = !searching.value && tab.value === 'all'
+  category.value = browsing ? 'stock' : 'all'
+  order.value = browsing ? 'volume' : 'ticker'
+  sector.value = ''
+})
+watch(category, () => {
+  sector.value = ''
+})
 watch([query, category, tab, sector, order], () => {
   visibleCount.value = 20
 })
-onMounted(async () => {
-  await market.load()
-  if (!latest.value && tab.value === 'high' && market.assets.length) tab.value = 'all'
-})
+onMounted(() => market.load())
 
 async function pin(asset: Asset) {
   if (!auth.user) {
@@ -170,36 +221,61 @@ watch(
     </p>
 
     <section
-      v-if="top.length && !query.trim()"
-      class="high-summary"
-      aria-label="Destaques do pregão"
+      v-if="rankings.length && !searching && tab === 'all' && category === 'stock'"
+      class="stock-rankings"
+      aria-labelledby="stock-rankings-title"
     >
-      <RouterLink
-        v-for="asset in top"
-        :key="asset.id"
-        :to="'/mercado/' + asset.symbol"
-        class="quote-card"
-      >
-        <small class="quote-rank">Destaque {{ top.indexOf(asset) + 1 }}</small>
-        <div class="quote-card-title">
-          <AssetMark :asset="asset" />
-          <div>
-            <strong>{{ asset.symbol }}</strong
-            ><small>{{ asset.name }}</small>
-          </div>
-          <ArrowUpRight :size="17" class="quote-link" />
-        </div>
-        <div class="quote-card-price">
-          <strong>{{ money(asset.close) }}</strong
-          ><span class="change positive">{{ pct(asset.change_pct) }}</span>
-        </div>
-      </RouterLink>
+      <div class="rankings-heading">
+        <h2 id="stock-rankings-title">Destaques das ações</h2>
+        <p>Pregão de {{ dateLabel(latest) }}</p>
+      </div>
+      <div class="ranking-grid">
+        <section v-for="ranking in rankings" :key="ranking.key" class="ranking-group">
+          <h3>{{ ranking.label }}</h3>
+          <p>
+            {{
+              ranking.key === 'volume'
+                ? 'Por volume financeiro'
+                : 'Entre as ' + movementUniverse + ' mais negociadas'
+            }}
+          </p>
+          <ol>
+            <li v-for="(asset, index) in ranking.assets" :key="asset.id">
+              <RouterLink :to="'/mercado/' + asset.symbol" class="ranking-row">
+                <span class="ranking-position">{{ index + 1 }}</span>
+                <AssetMark :asset="asset" />
+                <span class="ranking-identity"
+                  ><strong>{{ asset.symbol }}</strong
+                  ><small :title="asset.name">{{ asset.name }}</small></span
+                >
+                <strong class="ranking-value" :data-metric="ranking.key">
+                  {{
+                    ranking.key === 'volume'
+                      ? compactMoney.format(asset.volume ?? 0)
+                      : pct(asset.change_pct)
+                  }}
+                </strong>
+              </RouterLink>
+            </li>
+          </ol>
+        </section>
+      </div>
     </section>
 
     <section class="market-section">
       <div class="section-heading market-heading">
         <div>
-          <h2>{{ query.trim() ? 'Resultados da busca' : 'Ativos da B3' }}</h2>
+          <h2>
+            {{
+              searching
+                ? 'Resultados da busca'
+                : tab === 'pinned'
+                  ? 'Ativos fixados'
+                  : category === 'stock'
+                    ? 'Ações da B3'
+                    : 'Ativos da B3'
+            }}
+          </h2>
           <p v-if="latest" class="muted">Último pregão com cotações: {{ dateLabel(latest) }}</p>
           <p v-else-if="market.assets.length" class="muted">
             Fechamentos ainda indisponíveis. Consulte o gráfico na ficha do ativo.
@@ -231,7 +307,7 @@ watch(
             </button>
           </div>
         </div>
-        <div v-if="sectors.length || tab !== 'high'" class="market-filters">
+        <div class="market-filters">
           <label v-if="sectors.length">
             Setor
             <select v-model="sector">
@@ -239,11 +315,11 @@ watch(
               <option v-for="item in sectors" :key="item">{{ item }}</option>
             </select>
           </label>
-          <label v-if="tab !== 'high'">
+          <label>
             Ordenar por
             <select v-model="order">
               <option value="ticker">{{ query.trim() ? 'Relevância' : 'Ticker' }}</option>
-              <option value="volume">Maior volume</option>
+              <option value="volume">Maior volume financeiro</option>
               <option value="gain">Maiores altas</option>
               <option value="loss">Maiores quedas</option>
             </select>
@@ -291,7 +367,7 @@ watch(
                   <th>Classe</th>
                   <th class="num">Fechamento</th>
                   <th class="num">Variação</th>
-                  <th class="num volume">Volume</th>
+                  <th class="num volume">Volume (R$)</th>
                   <th class="row-actions"><span class="sr-only">Ações</span></th>
                 </tr>
               </thead>
@@ -312,7 +388,7 @@ watch(
                   </td>
                   <td><AssetBadge :kind="asset.kind" /></td>
                   <td class="num quote">
-                    <strong>{{ money(asset.close) }}</strong
+                    <strong>{{ quotePrice(asset.close) }}</strong
                     ><small v-if="asset.session_date && !asset.is_latest_session">{{
                       dateLabel(asset.session_date)
                     }}</small>
@@ -328,7 +404,7 @@ watch(
                     >
                   </td>
                   <td class="num volume muted">
-                    {{ asset.volume === null ? '—' : units(asset.volume) }}
+                    {{ money(asset.volume) }}
                   </td>
                   <td class="row-actions">
                     <button
@@ -394,7 +470,7 @@ watch(
           </div>
         </div>
         <div class="detail-quote">
-          <strong>{{ money(detail.close) }}</strong
+          <strong>{{ quotePrice(detail.close) }}</strong
           ><span
             class="change"
             :class="{
@@ -472,7 +548,7 @@ watch(
           </div>
           <div>
             <dt>Volume informado</dt>
-            <dd>{{ detail.volume === null ? '—' : units(detail.volume) }}</dd>
+            <dd>{{ money(detail.volume) }}</dd>
           </div>
           <div v-if="detail.sector">
             <dt>Setor</dt>

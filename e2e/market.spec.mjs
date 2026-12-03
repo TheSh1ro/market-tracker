@@ -18,7 +18,7 @@ const asset = {
   is_latest_session: true,
   active: true,
 }
-async function fixtures(page, signedIn = false) {
+async function fixtures(page, signedIn = false, assets = [asset]) {
   let pinned = false
   let entries = []
   if (signedIn) {
@@ -50,7 +50,7 @@ async function fixtures(page, signedIn = false) {
     const endpoint = new URL(request.url()).pathname.split('/').at(-1)
     let data = []
     if (endpoint === 'settings') data = { external: { google: true } }
-    if (endpoint === 'market_assets') data = [asset]
+    if (endpoint === 'market_assets') data = assets
     if (endpoint === 'daily_prices')
       data = [
         { session_date: '2026-12-01', close: 120 },
@@ -230,4 +230,48 @@ test('logo indisponível usa sigla sem imagem quebrada', async ({ page }) => {
     .locator('.asset-mark')
   await expect(mark).toHaveText('PE')
   await expect(mark.locator('img')).toHaveCount(0)
+})
+
+test('Mercado abre nas ações mais negociadas e a busca encontra outras classes', async ({
+  page,
+}) => {
+  const item = (symbol, fields) => ({ ...asset, id: symbol, symbol, name: symbol, ...fields })
+  const liquid = Array.from({ length: 48 }, (_, i) =>
+    item('LIQ' + (i + 10), { volume: 1500, change_pct: 0, close: 10 }),
+  )
+  await fixtures(page, false, [
+    item('AAA3', { close: null, volume: null, change_pct: null, session_date: null }),
+    item('ABEV3', { close: 12, volume: 10, change_pct: 80 }),
+    item('BOVA11', { kind: 'etf', close: 0.003, volume: 50000, change_pct: 90 }),
+    item('STALE3', {
+      session_date: '2026-11-30',
+      is_latest_session: false,
+      volume: 50000,
+      change_pct: 100,
+    }),
+    item('VALE3', { close: 54, volume: 4000, change_pct: -6 }),
+    asset,
+    ...liquid,
+  ])
+  await page.goto('/mercado')
+  await expect(page.getByRole('button', { name: 'Ações', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  )
+  const table = page.getByRole('table')
+  await expect(table.getByRole('row').nth(1)).toContainText('PETR4')
+  await expect(table.getByRole('row').nth(2)).toContainText('VALE3')
+  await expect(table).not.toContainText('BOVA11')
+  const rankings = page.getByRole('region', { name: 'Destaques das ações' })
+  await expect(rankings.getByRole('heading', { name: 'Mais negociadas' })).toBeVisible()
+  await expect(rankings.getByRole('list').nth(1)).toContainText('PETR4')
+  await expect(rankings.getByRole('list').nth(2)).toContainText('VALE3')
+  await expect(rankings).not.toContainText(/ABEV3|STALE3|BOVA11/)
+  const search = page.getByRole('searchbox', { name: 'Buscar ativo' })
+  await search.fill('BOVA11')
+  await expect(table.getByRole('row').nth(1)).toContainText('BOVA11')
+  await expect(table.getByRole('row').nth(1)).toContainText(/R\$\s?0,003/)
+  await expect(rankings).toHaveCount(0)
+  await search.clear()
+  await expect(table.getByRole('row').nth(1)).toContainText('PETR4')
 })

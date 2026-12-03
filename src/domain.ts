@@ -65,6 +65,14 @@ const percent = new Intl.NumberFormat('pt-BR', {
 })
 const day = new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC' })
 export const money = (value: number | null) => (value === null ? '—' : brl.format(value))
+const fractionalQuote = new Intl.NumberFormat('pt-BR', {
+  style: 'currency',
+  currency: 'BRL',
+  maximumFractionDigits: 8,
+})
+export const quotePrice = (value: number | null) =>
+  value !== null && value > 0 && value < 0.01 ? fractionalQuote.format(value) : money(value)
+
 export const units = (value: number | string) => number.format(Number(value))
 export const pct = (value: number | null) => (value === null ? '—' : percent.format(value) + '%')
 export const dateLabel = (value: string | null) =>

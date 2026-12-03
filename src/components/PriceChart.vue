@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
-import { dateLabel, money, pct } from '@/domain'
+import { dateLabel, pct, quotePrice } from '@/domain'
 import type { Bar } from '@/market/api'
 
 const props = defineProps<{ bars: Bar[] }>()
@@ -26,8 +26,8 @@ watch(bars, () => {
 })
 const min = computed(() => Math.min(...bars.value.map((bar) => bar.close)))
 const max = computed(() => Math.max(...bars.value.map((bar) => bar.close)))
-const span = computed(() => max.value - min.value || Math.max(max.value * 0.02, 1))
-const floor = computed(() => min.value - span.value * 0.12)
+const span = computed(() => max.value - min.value || Math.max(max.value * 0.02, 0.00000001))
+const floor = computed(() => Math.max(0, min.value - span.value * 0.12))
 const ceiling = computed(() => max.value + span.value * 0.12)
 const right = computed(() => width.value - 78)
 const points = computed(() =>
@@ -102,7 +102,7 @@ function keyboard(event: KeyboardEvent) {
   <div v-if="bars.length" class="daily-chart">
     <div class="section-heading">
       <div class="chart-readout" aria-live="polite">
-        <strong>{{ money(selected?.close ?? null) }}</strong>
+        <strong>{{ quotePrice(selected?.close ?? null) }}</strong>
         <small>{{ dateLabel(selected?.session_date ?? null) }}</small>
       </div>
       <div class="segments" aria-label="Período do gráfico">
@@ -132,7 +132,7 @@ function keyboard(event: KeyboardEvent) {
             :class="{ positive: (variation ?? 0) >= 0, negative: (variation ?? 0) < 0 }"
             >{{ pct(variation) }}</strong
           >
-          <small>{{ money(start.close) }} → {{ money(selected.close) }}</small></span
+          <small>{{ quotePrice(start.close) }} → {{ quotePrice(selected.close) }}</small></span
         >
         <button type="button" class="icon-button" aria-label="Limpar comparação" @click="clear">
           ×
@@ -167,7 +167,7 @@ function keyboard(event: KeyboardEvent) {
           {{
             tick.value.toLocaleString('pt-BR', {
               minimumFractionDigits: 2,
-              maximumFractionDigits: 2,
+              maximumFractionDigits: Math.abs(tick.value) < 0.01 ? 8 : 2,
             })
           }}
         </text>

@@ -189,14 +189,19 @@ test('exibe cotações com atraso, janelas com dados e amplitude e reserva o esp
   await expect(page.getByText('33% em alta')).toBeVisible()
   await expect(page.getByText('1 estável')).toBeVisible()
   expect(new URL((await batched).url()).searchParams.get('instrument_id')).toContain('vale')
-  const overflow = await page.evaluate(() => ({
-    gutter: getComputedStyle(document.documentElement).scrollbarGutter,
-    page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    table:
-      document.querySelector('.table-scroll').scrollWidth -
-      document.querySelector('.table-scroll').clientWidth,
-  }))
+  const overflow = await page.evaluate(() => {
+    const page = document.querySelector('.page-scroll')
+    const table = document.querySelector('.table-scroll')
+    return {
+      gutter: getComputedStyle(page).scrollbarGutter,
+      headerWidth: document.querySelector('.header').getBoundingClientRect().width,
+      viewportWidth: document.documentElement.clientWidth,
+      page: page.scrollWidth - page.clientWidth,
+      table: table.scrollWidth - table.clientWidth,
+    }
+  })
   expect(overflow.gutter).toBe('stable')
+  expect(overflow.headerWidth).toBe(overflow.viewportWidth)
   expect(overflow.page).toBeLessThanOrEqual(0)
   if (testInfo.project.name === 'mobile') expect(overflow.table).toBeGreaterThan(0)
   else expect(overflow.table).toBe(0)

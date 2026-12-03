@@ -14,9 +14,6 @@ const router = createRouter({
     { path: '/carteira', name: 'portfolio', component: () => import('@/views/PortfolioView.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/mercado' },
   ],
-  scrollBehavior(to, from) {
-    return to.path !== from.path ? { top: 0 } : undefined
-  },
 })
 
 router.beforeEach(async (to) => {

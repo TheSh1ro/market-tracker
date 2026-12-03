@@ -1,13 +1,20 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { ChartNoAxesCombined, LayoutGrid, LogOut, Moon, Sun, UserRound, Wallet } from '@lucide/vue'
-import { RouterLink, RouterView, useRouter } from 'vue-router'
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useAuth } from '@/stores/auth'
 
 const auth = useAuth()
+const route = useRoute()
 const router = useRouter()
+const pageScroll = ref<HTMLElement | null>(null)
 const dark = ref(localStorage.getItem('market-theme') === 'dark')
 const error = ref(false)
+watch(
+  () => route.path,
+  () => pageScroll.value?.scrollTo({ top: 0 }),
+  { flush: 'post' },
+)
 watch(
   dark,
   (value) => {
@@ -64,11 +71,13 @@ async function signOut() {
       </div>
     </div>
   </header>
-  <main id="conteudo" class="container">
-    <p v-if="error" class="notice error" role="alert">Não foi possível sair. Tente novamente.</p>
-    <RouterView />
-  </main>
-  <footer class="footer container">
-    <span>Market Tracker</span><RouterLink to="/privacidade">Privacidade</RouterLink>
-  </footer>
+  <div ref="pageScroll" class="page-scroll">
+    <main id="conteudo" class="container" tabindex="-1">
+      <p v-if="error" class="notice error" role="alert">Não foi possível sair. Tente novamente.</p>
+      <RouterView />
+    </main>
+    <footer class="footer container">
+      <span>Market Tracker</span><RouterLink to="/privacidade">Privacidade</RouterLink>
+    </footer>
+  </div>
 </template>

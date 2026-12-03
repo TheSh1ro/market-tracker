@@ -1,10 +1,11 @@
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;650;700;750;800&display=swap');
 
 :root {
-  scrollbar-gutter: stable;
   --page-gutter: clamp(12px, 1.1vw, 24px);
   font-family: Inter, system-ui, sans-serif;
   color-scheme: light;
+  scrollbar-color: var(--scrollbar-thumb) var(--surface-raised);
+  --scrollbar-thumb: #7e899b;
   --background: #ffffff;
   --surface: #fff;
   --surface-raised: #f7f8fa;
@@ -39,6 +40,7 @@
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
+  --scrollbar-thumb: #626e84;
   --background: #0d111b;
   --surface: #151a26;
   --surface-raised: #1d2433;
@@ -76,9 +78,18 @@ body {
   color: var(--text);
 }
 #app {
-  min-height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
+}
+.page-scroll {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
 }
 button,
 input,
@@ -142,6 +153,7 @@ main.container {
   padding-block: 32px 50px;
 }
 .header {
+  flex-shrink: 0;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
@@ -883,7 +895,8 @@ dd {
 }
 
 .portfolio-title {
-  margin-bottom: 20px;
+  gap: 16px 24px;
+  margin-bottom: 24px;
 }
 .portfolio-title .actions {
   display: flex;
@@ -893,14 +906,21 @@ dd {
 .metric-grid {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 12px;
-  margin: 14px 0 18px;
+  gap: 1px;
+  margin-bottom: 24px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--border);
+  overflow: hidden;
 }
 .metric {
-  padding: 15px;
+  padding: 16px 20px;
   display: grid;
+  align-content: space-between;
   gap: 8px;
   min-width: 0;
+  border: 0;
+  border-radius: 0;
 }
 .metric span {
   color: var(--muted);
@@ -912,11 +932,14 @@ dd {
   overflow-wrap: anywhere;
 }
 .title-panel {
-  padding: 15px 14px;
+  padding: 16px;
 }
 .wallet-section {
-  margin-top: 16px;
+  margin-top: 24px;
   overflow: hidden;
+}
+.wallet-section .status-panel {
+  padding: 24px 16px 32px;
 }
 .allocation {
   padding: 16px;
@@ -1005,6 +1028,9 @@ dialog::backdrop {
   }
   .metric-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .metric:first-child {
+    grid-column: span 2;
   }
 }
 @media (max-width: 610px) {
@@ -1167,8 +1193,8 @@ body {
   vertical-align: middle;
 }
 
-html:has(dialog[open]) {
-  overflow: hidden;
+.page-scroll:has(dialog[open]) {
+  overflow-y: hidden;
 }
 
 /* Data sections use rules instead of card frames. */
@@ -1257,28 +1283,12 @@ html:has(dialog[open]) {
   margin-top: 16px;
   border-top: 1px solid var(--border);
 }
-.metric-grid {
-  border-block: 1px solid var(--border);
-  gap: 0;
-  padding: 20px 0;
-}
-.metric {
-  border: 0;
-  border-right: 1px solid var(--border);
-  border-radius: 0;
-  padding: 0 20px;
-}
-.metric:first-child {
-  padding-left: 0;
-}
-.metric:last-child {
-  border-right: 0;
-}
 .metric:first-child strong {
   font-size: 28px;
 }
 .wallet-section {
   border-inline: 0;
+  border-bottom: 0;
   border-radius: 0;
 }
 .chart-readout {
@@ -1362,10 +1372,6 @@ html:has(dialog[open]) {
   }
   .metric:first-child {
     grid-column: 1 / -1;
-    padding: 12px;
-  }
-  .metric-grid {
-    padding: 0;
   }
   .chart-readout {
     gap: 6px;
@@ -1393,4 +1399,8 @@ html:has(dialog[open]) {
   border-radius: 6px;
   background: var(--surface);
   color: var(--text);
+}
+.market-filters select:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
 }

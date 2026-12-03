@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
+  "regions": ["gru1"],
   "outputDirectory": "dist",
   "rewrites": [{ "source": "/((?!assets/|api/|favicon\\.svg).*)", "destination": "/index.html" }],
   "headers": [

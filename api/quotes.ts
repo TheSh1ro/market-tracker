@@ -18,13 +18,13 @@ const capitalResponse = z.object({
   preco: z.number().positive(),
   variacoes: z.object({ dia: z.number().nullable() }),
 })
-const source = 'https://capitalagora.com.br/api/ativo/'
+const source = 'https://www.capitalagora.com.br/api/ativo/'
 
 export async function fetchCapitalClosing(symbol: string, fetcher = fetch) {
   const response = await fetcher(new URL(encodeURIComponent(symbol), source), {
-    signal: AbortSignal.timeout(2800),
+    signal: AbortSignal.timeout(6500),
   })
-  if (!response.ok) throw new Error('Fechamento indisponível para ' + symbol)
+  if (!response.ok) throw new Error('Upstream HTTP ' + response.status + ' para ' + symbol)
   const quote = capitalResponse.parse(await response.json())
   const currentDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(
     new Date(),
@@ -47,6 +47,12 @@ export default async function quotes(request: IncomingMessage, response: ServerR
     result.status === 'fulfilled' ? [result.value] : [],
   )
   if (!available.length) {
+    console.warn(
+      'Fechamentos Capital Agora',
+      settled.map((result) =>
+        result.status === 'rejected' ? String(result.reason?.cause ?? result.reason) : 'OK',
+      ),
+    )
     response.statusCode = 503
     response.setHeader('Cache-Control', 'no-store')
     response.end(JSON.stringify({ error: 'Fechamentos temporariamente indisponíveis.' }))

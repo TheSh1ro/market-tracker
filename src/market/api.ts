@@ -32,7 +32,7 @@ export function filterAssets(assets: Asset[], query: string, kind: AssetKind | '
 
 async function fallbackClosings() {
   try {
-    const response = await fetch('/api/quotes', { signal: AbortSignal.timeout(3500) })
+    const response = await fetch('/api/quotes', { signal: AbortSignal.timeout(7300) })
     if (!response.ok) return []
     const result = closingQuotesSchema.safeParse(await response.json())
     return result.success ? result.data : []

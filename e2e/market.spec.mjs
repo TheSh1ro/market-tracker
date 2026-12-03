@@ -218,6 +218,16 @@ test('exibe cotações com atraso, janelas com dados e amplitude e reserva o esp
   )
   await expect(table.locator('th[aria-sort]')).toHaveCount(1)
   await expect(table.getByRole('row').nth(1)).toContainText('PETR4')
+  const ticker = table.getByRole('columnheader', { name: 'Ticker', exact: true })
+  await ticker.getByRole('button').click()
+  await expect(order).toHaveValue('ticker:asc')
+  await expect(table.getByRole('row').nth(1)).toContainText('BBAS3')
+  await ticker.getByRole('button').click()
+  await expect(order).toHaveValue('ticker:desc')
+  await expect(table.getByRole('row').nth(1)).toContainText('VALE3')
+  await order.selectOption('ticker:asc')
+  await expect(ticker).toHaveAttribute('aria-sort', 'ascending')
+  await expect(table.locator('th[aria-sort]')).toHaveCount(1)
 })
 
 test('conta fixa ativo e registra posição, venda e provento', async ({ page }) => {

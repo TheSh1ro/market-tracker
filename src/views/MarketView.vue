@@ -46,9 +46,9 @@ const router = useRouter()
 const query = ref('')
 const category = ref<AssetKind | 'all'>('stock')
 const sector = ref('')
-type SortKey = 'price' | 'changeHour' | 'changeDay' | 'changeWeek' | 'volume'
+type SortKey = 'ticker' | 'price' | 'changeHour' | 'changeDay' | 'changeWeek' | 'volume'
 type Direction = 'asc' | 'desc'
-const order = ref<'ticker' | `${SortKey}:${Direction}`>('volume:desc')
+const order = ref<'relevance' | `${SortKey}:${Direction}`>('volume:desc')
 const weekStatus = ref<'loading' | 'error' | null>(null)
 const tab = ref<'all' | 'pinned'>('all')
 const searching = computed(() => Boolean(query.value.trim()))
@@ -118,6 +118,10 @@ function sortDirection(key: SortKey) {
 }
 
 function toggleSort(key: SortKey) {
+  if (key === 'ticker') {
+    order.value = order.value === 'ticker:asc' ? 'ticker:desc' : 'ticker:asc'
+    return
+  }
   order.value = `${key}:${order.value === `${key}:desc` ? 'asc' : 'desc'}`
 }
 const detail = computed(() =>
@@ -233,8 +237,15 @@ const sortedRows = computed(() => {
   const items = results.value.map((asset) =>
     marketRow(asset, latest.value, snapshot.value, series.value.get(asset.id) ?? []),
   )
-  if (order.value === 'ticker') return items
+  if (order.value === 'relevance') return items
   const [key, direction] = order.value.split(':') as [SortKey, Direction]
+  if (key === 'ticker') {
+    return items.sort((a, b) =>
+      direction === 'asc'
+        ? a.asset.symbol.localeCompare(b.asset.symbol)
+        : b.asset.symbol.localeCompare(a.asset.symbol),
+    )
+  }
   const value = (row: (typeof items)[number]) =>
     key === 'volume' ? (isCurrent(row.asset) ? row.asset.volume : null) : row[key]
   return items.sort((a, b) => {
@@ -256,7 +267,7 @@ const hasDelayedQuotes = computed(() => rows.value.some((row) => row.quote))
 watch([searching, tab], () => {
   const browsing = !searching.value && tab.value === 'all'
   category.value = browsing ? 'stock' : 'all'
-  order.value = browsing ? 'volume:desc' : 'ticker'
+  order.value = browsing ? 'volume:desc' : searching.value ? 'relevance' : 'ticker:asc'
   sector.value = ''
 })
 watch(category, () => {
@@ -513,7 +524,11 @@ watch(
           <label>
             Ordenar por
             <select v-model="order">
-              <option value="ticker">{{ query.trim() ? 'Relevância' : 'Ticker' }}</option>
+              <option v-if="searching" value="relevance">Relevância</option>
+              <optgroup label="Ticker">
+                <option value="ticker:asc">A–Z</option>
+                <option value="ticker:desc">Z–A</option>
+              </optgroup>
               <optgroup v-for="column in sortableColumns" :key="column.key" :label="column.label">
                 <option :value="column.key + ':desc'">
                   {{
@@ -578,7 +593,22 @@ watch(
             <table class="data-table quote-table">
               <thead>
                 <tr>
-                  <th scope="col" class="quote-asset">Ativo</th>
+                  <th scope="col" class="quote-asset" :aria-sort="sortDirection('ticker')">
+                    <button class="quote-sort" type="button" @click="toggleSort('ticker')">
+                      Ticker
+                      <component
+                        :is="
+                          sortDirection('ticker') === 'ascending'
+                            ? ChevronUp
+                            : sortDirection('ticker') === 'descending'
+                              ? ChevronDown
+                              : ChevronsUpDown
+                        "
+                        :size="12"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </th>
                   <th scope="col" class="quote-kind">Classe</th>
                   <th
                     v-for="column in sortableColumns"

@@ -49,7 +49,14 @@ node scripts/sync-b3.mjs --dry-run cadastro.csv cotacoes.zip
 node scripts/sync-b3.mjs cadastro.csv COTAHIST_A2025.ZIP COTAHIST_A2026.ZIP
 ```
 
-Para agendar, configure as variáveis do repositório `SUPABASE_URL`, `B3_CATALOG_URL`, `B3_PRICES_URLS` e o segredo `SUPABASE_SECRET_KEY`. As URLs de preços ficam na mesma linha, separadas por espaço. A rotina roda de segunda a sábado às 7h17 de Brasília, processa um intervalo móvel recente e rejeita fontes com mais de sete dias. Configure `B3_HISTORY_URLS` e dispare a opção de histórico para a carga inicial. Forneça arquivos/URLs autorizados para automação e exibição no site. A rotina fica inativa sem as URLs e pode ser validada com arquivos locais sem gravar no banco.
+A rotina gratuita usa o catálogo paginado da brapi (nome, classe e setor) e os arquivos COTAHIST da B3 para preços, datas e volume financeiro. A lista da brapi não é usada como fonte dos fechamentos. A ausência de um ticker na brapi não desativa um instrumento. Divergências de ticker/ISIN são registradas e ficam fora da carga de preços até revisão.
+
+```text
+node scripts/sync-free-market.mjs --dry-run
+node scripts/sync-free-market.mjs --history
+```
+
+O GitHub Actions usa a variável `SUPABASE_URL` e o segredo `SUPABASE_SECRET_KEY`. Roda de segunda a sábado às 7h17 de Brasília, reprocessa pregões recentes e rejeita fontes desatualizadas. A execução manual com `history` importa cerca de um ano. Ativos sem negócios identificados continuam disponíveis no catálogo com a ficha sem fechamento.
 
 ### Interface e gráficos
 

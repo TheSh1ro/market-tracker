@@ -450,6 +450,10 @@ export type Database = {
         Args: { prices: Json; session_day: string }
         Returns: number
       }
+      sync_brapi_catalog: {
+        Args: { listings: Json; snapshot_day: string }
+        Returns: Json
+      }
     }
     Enums: {
       [_ in never]: never

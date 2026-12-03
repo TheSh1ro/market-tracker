@@ -51,6 +51,12 @@ beforeAll(async () => {
       'utf8',
     ),
   )
+  await db.exec(
+    await readFile(
+      new URL('../supabase/migrations/20261203170222_sync_free_catalog.sql', import.meta.url),
+      'utf8',
+    ),
+  )
   await db.query('insert into auth.users values ($1),($2)', [alice, bob])
   await db.query("insert into public.instruments(id,name,kind) values ($1,'Empresa','stock')", [
     asset,
@@ -179,5 +185,34 @@ it('sincroniza catálogo preservando a identidade e rejeita lote incompleto ou t
     from public.daily_prices d join public.instruments i on i.id = d.instrument_id
     where d.session_date = '2025-04-01' and i.isin in ('BR0000000000','BR0000000001') order by i.isin`)
   expect(history.rows.map(({ previous_close }) => previous_close)).toEqual([100, null])
+  await db.exec('reset role')
+})
+
+it('expande o catálogo sem inventar ISIN nem substituir identidades existentes', async () => {
+  const batch = Array.from({ length: 101 }, (_, i) => ({
+    symbol: 'FREE' + i,
+    name: 'Ativo ' + i,
+    kind: 'stock',
+    isin: i === 0 ? 'BR0000000000' : undefined,
+  }))
+  const sync = (rows) =>
+    db.query('select public.sync_brapi_catalog($1,$2) as result', [
+      '2025-05-01',
+      JSON.stringify(rows),
+    ])
+  await db.exec('reset role; set role anon')
+  await expect(sync(batch)).rejects.toThrow(/permission denied/)
+  await db.exec('reset role; set role service_role')
+  const { rows } = await sync(batch)
+  expect(rows[0].result).toEqual({ catalog: 101, isins: [], conflicts: 1 })
+  await sync(batch)
+  await db.exec('reset role; set role anon')
+  const view = await db.query(
+    "select symbol, active, close from public.market_assets where symbol in ('NOVO3', 'FREE0', 'FREE1') order by symbol",
+  )
+  expect(view.rows).toMatchObject([
+    { symbol: 'FREE1', active: true, close: null },
+    { symbol: 'NOVO3', active: true },
+  ])
   await db.exec('reset role')
 })

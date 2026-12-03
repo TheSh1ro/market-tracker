@@ -117,7 +117,7 @@ function numeric(line, start, end) {
   return Number(value)
 }
 
-export function parseCotahist(bytes, universe) {
+export function parseCotahist(bytes, universe, since = '') {
   const content =
     bytes[0] === 80 && bytes[1] === 75
       ? Object.entries(unzipSync(new Uint8Array(bytes)))
@@ -125,34 +125,47 @@ export function parseCotahist(bytes, universe) {
           .map(([, file]) => file)
       : [bytes]
   if (content.length !== 1) throw new Error('O arquivo deve conter uma única série COTAHIST.')
-  const lines = decode(content[0])
-    .replace(/\r?\n$/, '')
-    .split(/\r?\n/)
-  const header = lines[0]
-  const trailer = lines.at(-1)
-  if (
-    !header.startsWith('00COTAHIST.') ||
-    !trailer.startsWith('99COTAHIST.') ||
-    numeric(trailer, 31, 42) !== lines.length - 2
-  ) {
-    throw new Error('Cabeçalho, rodapé ou contagem inválida no COTAHIST.')
+  const data = Buffer.from(content[0].buffer, content[0].byteOffset, content[0].byteLength)
+  const firstEnd = data.indexOf(10)
+  let endOfFile = data.length
+  while (endOfFile && (data[endOfFile - 1] === 10 || data[endOfFile - 1] === 13)) endOfFile--
+  const trailerOffset = data.lastIndexOf(10, endOfFile - 1)
+  const header = data.toString('latin1', 0, firstEnd)
+  const trailer = data.toString('latin1', trailerOffset + 1, endOfFile)
+  if (!header.startsWith('00COTAHIST.') || !trailer.startsWith('99COTAHIST.')) {
+    throw new Error('Cabeçalho ou rodapé inválido no COTAHIST.')
   }
   const prices = new Map()
-  for (const line of lines.slice(1, -1)) {
-    if (line.length !== 245 || !line.startsWith('01'))
+  const expected = numeric(trailer, 31, 42)
+  let lineCount = 0
+  for (let offset = firstEnd + 1; offset <= trailerOffset;) {
+    const end = data.indexOf(10, offset)
+    const start = offset
+    offset = end + 1
+    lineCount++
+    const length = end - start - Number(data[end - 1] === 13)
+    if (length < 27 || data[start] !== 48 || data[start + 1] !== 49)
       throw new Error('Registro COTAHIST inválido.')
-    if (line.slice(24, 27) !== '010') continue
+    if (data[start + 24] !== 48 || data[start + 25] !== 49 || data[start + 26] !== 48) continue
+    if (length !== 245) throw new Error('Registro à vista COTAHIST fora do layout.')
+    const rawDay = data.toString('latin1', start + 2, start + 10)
+    const date = rawDay.slice(0, 4) + '-' + rawDay.slice(4, 6) + '-' + rawDay.slice(6, 8)
+    if (date < since) continue
+    const line = data.toString('latin1', start, start + length)
     const isin = line.slice(230, 242).trim()
-    if (!universe.has(isin)) continue
-    const date = isoDay.parse(line.slice(2, 10).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'))
+    const symbol = line.slice(12, 24).trim()
+    if (!/^BR[A-Z0-9]{9}[0-9]$/.test(isin)) continue
+    if (typeof universe === 'function' ? !universe(symbol) : !universe.has(isin)) continue
+    isoDay.parse(date)
     const factor = numeric(line, 210, 217)
     const close = numeric(line, 108, 121) / 100 / factor
     const volume = numeric(line, 170, 188) / 100
     if (!factor || close <= 0 || volume <= 0) continue
     const batch = prices.get(date) ?? new Map()
     if (batch.has(isin)) throw new Error('ISIN repetido no pregão ' + date + ': ' + isin)
-    batch.set(isin, { isin, close, volume, distribution: line.slice(242, 245) })
+    batch.set(isin, { isin, symbol, close, volume, distribution: line.slice(242, 245) })
     prices.set(date, batch)
   }
+  if (lineCount !== expected) throw new Error('Contagem de registros inválida no COTAHIST.')
   return prices
 }

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { parseDecimal, safeReturn, summarize, validateEntry } from '@/domain'
+import {
+  entryPreview,
+  parseDecimal,
+  safeReturn,
+  summarize,
+  validateEntry,
+  type EntryKind,
+} from '@/domain'
 import { demoAssets } from '@/market/demo'
 
 describe('Formulário da carteira', () => {
@@ -30,6 +37,27 @@ describe('Formulário da carteira', () => {
     expect(result.value).toBeCloseTo(642.7)
     expect(result.gain).toBeCloseTo(142.7)
     expect([result.realized, result.income]).toEqual([35, 25])
+  })
+  it.each([
+    ['opening', 300],
+    ['buy', 302],
+    ['sell', 298],
+    ['dividend', 5.25],
+    ['jcp', 5.25],
+    ['distribution', 5.25],
+  ] satisfies [EntryKind, number][])('antecipa o total de %s', (kind, expected) => {
+    expect(
+      entryPreview({
+        id: '',
+        assetId: '',
+        kind,
+        date: '',
+        quantity: '10',
+        price: '30,00',
+        fees: '2',
+        income: '5,25',
+      }),
+    ).toBe(expected)
   })
   it('rejeita redirecionamento externo', () => {
     expect(safeReturn('//evil.example')).toBe('/mercado')

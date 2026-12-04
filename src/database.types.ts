@@ -418,6 +418,26 @@ export type Database = {
         Args: { feed_source: string; prices: Json; session_day: string }
         Returns: number
       }
+      portfolio_history: {
+        Args: { end_month: string }
+        Returns: {
+          month: string
+          cost: number
+          market_value: number | null
+          open_positions: number
+          priced_positions: number
+          stale_positions: number
+        }[]
+      }
+      portfolio_income: {
+        Args: { period_start: string; period_end: string }
+        Returns: {
+          total: number
+          recent: number
+          months: { month: string; amount: number }[]
+          assets: { instrument_id: string; amount: number }[]
+        }
+      }
       portfolio_positions: {
         Args: Record<PropertyKey, never>
         Returns: {

@@ -7,21 +7,34 @@ const db = new PGlite()
 const alice = '00000000-0000-4000-8000-000000000001'
 const bob = '00000000-0000-4000-8000-000000000002'
 const asset = '00000000-0000-4000-8000-000000000003'
+const analyst = '00000000-0000-4000-8000-000000000004'
+const historical = '00000000-0000-4000-8000-000000000005'
+const unquoted = '00000000-0000-4000-8000-000000000006'
 const ledger = (id) => '00000000-0000-4000-8000-0000000000' + id
 const as = async (user) => {
   await db.exec('reset role')
   await db.query("select set_config('request.jwt.claim.sub',$1,false)", [user])
   await db.exec('set role authenticated')
 }
-const entry = (id, kind, day, quantity, price, cash = null, remove = false) =>
+const entry = (
+  id,
+  kind,
+  day,
+  quantity,
+  price,
+  cash = null,
+  remove = false,
+  charges = '0',
+  instrument = asset,
+) =>
   db.query('select public.save_portfolio_entry($1,$2,$3,$4,$5,$6,$7,$8,$9)', [
     ledger(id),
-    asset,
+    instrument,
     kind,
     day,
     quantity,
     price,
-    '0',
+    charges,
     cash,
     remove,
   ])
@@ -54,6 +67,12 @@ beforeAll(async () => {
   await db.exec(
     await readFile(
       new URL('../supabase/migrations/20261203170222_sync_free_catalog.sql', import.meta.url),
+      'utf8',
+    ),
+  )
+  await db.exec(
+    await readFile(
+      new URL('../supabase/migrations/20261204040726_portfolio_tracking.sql', import.meta.url),
       'utf8',
     ),
   )
@@ -126,6 +145,102 @@ describe('Banco de dados', () => {
     const result = (await db.query('select * from public.portfolio_positions()')).rows[0]
     expect(Number(result.quantity)).toBe(10)
     expect(Number(result.cost)).toBe(550)
+  })
+
+  it('concilia taxas, histórico mensal, cobertura e proventos da conta', async () => {
+    await db.exec('reset role')
+    await db.query('insert into auth.users values ($1)', [analyst])
+    await db.query(
+      "insert into public.instruments(id,name,kind) values ($1,'Cotado','stock'),($2,'Sem cotação','fii')",
+      [historical, unquoted],
+    )
+    await db.query(
+      "insert into public.daily_prices(instrument_id,session_date,close,volume,source) values ($1,'2026-08-31',32,0,'Fixture'),($1,'2026-10-01',80,0,'Fixture')",
+      [historical],
+    )
+    await as(analyst)
+    await entry(51, 'buy', '2026-07-02', '10', '30', null, false, '2', historical)
+    let current = (await db.query('select * from public.portfolio_positions()')).rows[0]
+    expect([current.quantity, current.cost].map(Number)).toEqual([10, 302])
+    await entry(52, 'sell', '2026-09-03', '4', '35', null, false, '1', historical)
+    await entry(53, 'dividend', '2026-09-04', null, null, '5', false, '0', historical)
+    await entry(54, 'opening', '2026-08-01', '2', '50', null, false, '0', unquoted)
+    current = (
+      await db.query('select * from public.portfolio_positions() where instrument_id = $1', [
+        historical,
+      ])
+    ).rows[0]
+    expect([current.quantity, current.cost, current.realized, current.income].map(Number)).toEqual([
+      6, 181.2, 18.2, 5,
+    ])
+
+    const history = (await db.query("select * from public.portfolio_history('2026-10-01')")).rows
+    const values = history.map(
+      ({ cost, market_value, open_positions, priced_positions, stale_positions }) => [
+        Number(cost),
+        market_value === null ? null : Number(market_value),
+        open_positions,
+        priced_positions,
+        stale_positions,
+      ],
+    )
+    expect(values).toEqual([
+      [302, null, 1, 0, 0],
+      [402, 320, 2, 1, 0],
+      [281.2, 192, 2, 1, 1],
+      [281.2, 480, 2, 1, 0],
+    ])
+    expect(
+      (await db.query("select public.portfolio_income('2026-09-01','2026-09-30') as income"))
+        .rows[0].income,
+    ).toEqual({
+      total: 5,
+      recent: 5,
+      months: [{ month: '2026-09-01', amount: 5 }],
+      assets: [{ instrument_id: historical, amount: 5 }],
+    })
+    expect(
+      (await db.query("select public.portfolio_income('2026-08-01','2026-08-31') as income"))
+        .rows[0].income.recent,
+    ).toBe(0)
+
+    await entry(55, 'sell', '2026-11-01', '6', '40', null, false, '0', historical)
+    current = (
+      await db.query('select * from public.portfolio_positions() where instrument_id = $1', [
+        historical,
+      ])
+    ).rows[0]
+    expect([current.quantity, current.cost, current.realized, current.income].map(Number)).toEqual([
+      0, 0, 77, 5,
+    ])
+    await entry(55, 'sell', '2026-11-01', null, null, null, true, '0', historical)
+    await db.exec('reset role')
+    await db.query("insert into public.corporate_actions values ($1,'2026-09-30',2,1,'Fixture')", [
+      historical,
+    ])
+    await as(analyst)
+    const september = (
+      await db.query(
+        "select market_value from public.portfolio_history('2026-10-01') where month = '2026-09-01'",
+      )
+    ).rows[0]
+    expect(Number(september.market_value)).toBeCloseTo(192)
+    await as(bob)
+    expect((await db.query("select * from public.portfolio_history('2026-10-01')")).rows).toEqual(
+      [],
+    )
+    expect(
+      (await db.query("select public.portfolio_income('2026-01-01','2026-10-31') as income"))
+        .rows[0].income.total,
+    ).toBe(0)
+    await db.exec('reset role; set role anon')
+    await expect(db.query("select * from public.portfolio_history('2026-10-01')")).rejects.toThrow(
+      /permission denied/,
+    )
+    await expect(
+      db.query("select public.portfolio_income('2026-01-01','2026-10-31')"),
+    ).rejects.toThrow(/permission denied/)
+    await db.exec('reset role')
   })
 })
 

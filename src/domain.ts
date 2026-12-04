@@ -38,6 +38,7 @@ export const entryLabels = {
 } as const
 export type EntryKind = keyof typeof entryLabels
 export const isTrade = (kind: EntryKind) => kind === 'opening' || kind === 'buy' || kind === 'sell'
+export const incomeKinds = ['dividend', 'jcp', 'distribution'] as const
 export interface EntryInput {
   id: string
   assetId: string
@@ -64,6 +65,8 @@ const percent = new Intl.NumberFormat('pt-BR', {
   signDisplay: 'exceptZero',
 })
 const day = new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC' })
+const month = new Intl.DateTimeFormat('pt-BR', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+const weightFormat = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 2 })
 export const money = (value: number | null) => (value === null ? '—' : brl.format(value))
 const fractionalQuote = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
@@ -77,6 +80,10 @@ export const units = (value: number | string) => number.format(Number(value))
 export const pct = (value: number | null) => (value === null ? '—' : percent.format(value) + '%')
 export const dateLabel = (value: string | null) =>
   value ? day.format(new Date(value + 'T12:00:00Z')) : '—'
+export const monthLabel = (value: string) =>
+  month.format(new Date(value.slice(0, 7) + '-01T12:00:00Z'))
+export const weightLabel = (value: number | null) =>
+  value === null ? '—' : weightFormat.format(value)
 export const today = () =>
   new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date())
 
@@ -115,31 +122,66 @@ export function validateEntry(entry: EntryInput) {
   }
 }
 
+export function entryTotal(
+  kind: EntryKind,
+  quantity: number,
+  price: number,
+  fees: number,
+  income: number,
+) {
+  if (!isTrade(kind)) return income
+  const gross = quantity * price
+  if (kind === 'opening') return gross
+  return kind === 'buy' ? gross + fees : gross - fees
+}
+
+export function entryPreview(entry: EntryInput) {
+  try {
+    const trade = isTrade(entry.kind)
+    const quantity = trade ? Number(parseDecimal(entry.quantity, 8)) : 0
+    const price = trade ? Number(parseDecimal(entry.price, 8)) : 0
+    const fees = trade && entry.kind !== 'opening' ? Number(parseDecimal(entry.fees, 2, false)) : 0
+    const income = trade ? 0 : Number(parseDecimal(entry.income, 2))
+    if (trade ? quantity <= 0 || price <= 0 : income <= 0) return null
+    const total = entryTotal(entry.kind, quantity, price, fees, income)
+    return total >= 0 ? total : null
+  } catch {
+    return null
+  }
+}
+
+export function positionMetrics(position: Position, asset?: Asset) {
+  const quantity = Number(position.quantity)
+  const cost = Number(position.cost)
+  const value = quantity === 0 ? 0 : asset?.close == null ? null : quantity * asset.close
+  const gain = value === null ? null : value - cost
+  return {
+    quantity,
+    cost,
+    average: quantity > 0 ? cost / quantity : null,
+    value,
+    gain,
+    gainPercent: gain !== null && cost > 0 ? (gain / cost) * 100 : null,
+    realized: Number(position.realized),
+    income: Number(position.income),
+  }
+}
+
 export function summarize(positions: Position[], assets: Asset[]) {
   const byId = new Map(assets.map((asset) => [asset.id, asset]))
-  const rows = positions.flatMap((position) => {
+  const open = positions.filter((position) => Number(position.quantity) > 0)
+  const rows = open.map((position) => {
     const asset = byId.get(position.instrument_id)
-    if (!asset || Number(position.quantity) === 0) return []
-    const quantity = Number(position.quantity)
-    const cost = Number(position.cost)
-    const value = asset.close === null ? null : quantity * asset.close
-    return [
-      {
-        asset,
-        quantity,
-        cost,
-        average: cost / quantity,
-        value,
-        gain: value === null ? null : value - cost,
-      },
-    ]
+    return { id: position.instrument_id, asset, ...positionMetrics(position, asset) }
   })
   const sum = <T>(items: T[], select: (item: T) => number) =>
     items.reduce((total, item) => total + select(item), 0)
   const priced = rows.filter((row) => row.value !== null)
   const allocation = new Map<AssetKind, number>()
-  for (const row of priced)
-    allocation.set(row.asset.kind, (allocation.get(row.asset.kind) ?? 0) + (row.value ?? 0))
+  for (const row of priced) {
+    if (row.asset)
+      allocation.set(row.asset.kind, (allocation.get(row.asset.kind) ?? 0) + (row.value ?? 0))
+  }
   return {
     rows,
     allocation,

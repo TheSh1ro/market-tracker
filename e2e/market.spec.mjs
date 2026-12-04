@@ -18,9 +18,9 @@ const asset = {
   is_latest_session: true,
   active: true,
 }
-async function fixtures(page, signedIn = false, assets = [asset], quotes = {}) {
+async function fixtures(page, signedIn = false, assets = [asset], quotes = {}, portfolio = {}) {
   let pinned = false
-  let entries = []
+  let entries = portfolio.entries ?? []
   await page.route('https://brapi.dev/api/quote/**', (route) => {
     const list = route.request().url().includes('/list?')
     return route.fulfill({
@@ -58,6 +58,7 @@ async function fixtures(page, signedIn = false, assets = [asset], quotes = {}) {
     const request = route.request()
     const url = new URL(request.url())
     const endpoint = url.pathname.split('/').at(-1)
+    const headers = {}
     let data = []
     if (endpoint === 'settings') data = { external: { google: true } }
     if (endpoint === 'market_assets') data = assets
@@ -75,40 +76,89 @@ async function fixtures(page, signedIn = false, assets = [asset], quotes = {}) {
       if (request.method() === 'DELETE') pinned = false
       data = pinned ? [{ instrument_id: asset.id }] : []
     }
-    if (endpoint === 'portfolio_entries') data = entries
+    if (endpoint === 'portfolio_entries') {
+      const offset = Number(url.searchParams.get('offset') ?? 0)
+      const limit = Number(url.searchParams.get('limit') ?? 1000)
+      const id = url.searchParams.get('instrument_id')?.slice(3)
+      const type = url.searchParams.get('entry_type')
+      const matches = entries.filter(
+        (item) =>
+          (!id || item.instrument_id === id) &&
+          (!type ||
+            (type.startsWith('eq.')
+              ? type.slice(3) === item.entry_type
+              : type.includes(item.entry_type))) &&
+          url.searchParams
+            .getAll('entry_date')
+            .every((filter) =>
+              filter.startsWith('gte.')
+                ? item.entry_date >= filter.slice(4)
+                : item.entry_date <= filter.slice(4),
+            ),
+      )
+      data = matches
+        .toSorted((a, b) => b.entry_date.localeCompare(a.entry_date))
+        .slice(offset, offset + limit)
+      headers['content-range'] = data.length
+        ? offset + '-' + (offset + data.length - 1) + '/' + matches.length
+        : '*/' + matches.length
+      headers['access-control-expose-headers'] = 'content-range'
+      portfolio.onLedger?.({ offset, limit, id, type })
+    }
     if (endpoint === 'save_portfolio_entry') {
       const input = request.postDataJSON()
+      const created = entries.find((item) => item.id === input.entry_id)?.created_at ?? Date.now()
       entries = entries.filter((item) => item.id !== input.entry_id)
       if (!input.remove_entry)
         entries.unshift({
           id: input.entry_id,
-          instrument_id: asset.id,
+          instrument_id: input.asset_id,
           entry_type: input.kind,
           entry_date: input.trade_date,
-          quantity: input.units,
-          unit_price: input.price,
-          fees: input.charges,
-          cash_amount: input.income_value,
+          created_at: created,
+          quantity: input.units === null ? null : Number(input.units),
+          unit_price: input.price === null ? null : Number(input.price),
+          fees: Number(input.charges),
+          cash_amount: input.income_value === null ? null : Number(input.income_value),
         })
       data = input.entry_id
     }
-    if (endpoint === 'portfolio_positions' && entries.length) {
-      const qty = entries.reduce(
-        (sum, item) => sum + Number(item.quantity ?? 0) * (item.entry_type === 'sell' ? -1 : 1),
-        0,
-      )
-      const dividends = entries.reduce((sum, item) => sum + Number(item.cash_amount ?? 0), 0)
-      data = [
-        {
-          instrument_id: asset.id,
-          quantity: String(qty),
-          cost: String(qty * 100),
-          realized: '0',
-          income: String(dividends),
-        },
-      ]
-    }
-    await route.fulfill({ json: data })
+    if (endpoint === 'portfolio_positions')
+      data =
+        portfolio.positions ??
+        Object.entries(Object.groupBy(entries, (item) => item.instrument_id)).map(
+          ([instrument_id, items]) => {
+            let quantity = 0
+            let cost = 0
+            let realized = 0
+            let income = 0
+            for (const item of items.toSorted(
+              (a, b) => a.entry_date.localeCompare(b.entry_date) || a.created_at - b.created_at,
+            )) {
+              if (item.cash_amount !== null) income += item.cash_amount
+              else if (item.entry_type === 'sell') {
+                const basis = (cost * item.quantity) / quantity
+                quantity -= item.quantity
+                cost -= basis
+                realized += item.quantity * item.unit_price - item.fees - basis
+              } else {
+                quantity += item.quantity
+                cost += item.quantity * item.unit_price + item.fees
+              }
+            }
+            return {
+              instrument_id,
+              quantity: String(quantity),
+              cost: String(cost),
+              realized: String(realized),
+              income: String(income),
+            }
+          },
+        )
+    if (endpoint === 'portfolio_income')
+      data = portfolio.income ?? { total: 0, recent: 0, months: [], assets: [] }
+    if (endpoint === 'portfolio_history') data = portfolio.history ?? []
+    await route.fulfill({ json: data, headers })
   })
 }
 
@@ -235,7 +285,7 @@ test('exibe cotações com atraso, janelas com dados e amplitude e reserva o esp
   await expect(table.locator('th[aria-sort]')).toHaveCount(1)
 })
 
-test('conta fixa ativo e registra posição, venda e provento', async ({ page }) => {
+test('conta fixa e desafixa um ativo pelo mercado', async ({ page }) => {
   await fixtures(page, true)
   await page.goto('/mercado')
   await page.getByRole('button', { name: 'Fixar PETR4' }).click()
@@ -243,32 +293,222 @@ test('conta fixa ativo e registra posição, venda e provento', async ({ page })
   await expect(page).toHaveURL(/\/mercado$/)
   await page.getByRole('button', { name: 'Fixados' }).click()
   await expect(page.getByRole('link', { name: 'PETR4 Petrobras', exact: true })).toBeVisible()
-  await page.getByRole('link', { name: 'Minha carteira' }).click()
-  await page.getByRole('button', { name: 'Adicionar lançamento' }).click()
-  await page
-    .getByRole('dialog')
-    .getByRole('combobox', { name: 'Tipo', exact: true })
-    .selectOption('opening')
-  const form = page.getByRole('dialog')
-  await form.getByRole('combobox', { name: 'Ativo', exact: true }).selectOption(asset.id)
+  await page.getByRole('button', { name: 'Desafixar PETR4' }).click()
+  await expect(page.getByRole('link', { name: 'PETR4 Petrobras', exact: true })).toHaveCount(0)
+})
+
+test('registra a primeira compra e confere posição, edição retroativa e venda total', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T04:00:00Z'))
+  const other = {
+    ...asset,
+    id: 'a83da039-e974-4101-bbf0-ca0aa2e9377b',
+    symbol: 'FIXT11',
+    name: 'Fundo de Teste',
+    kind: 'fii',
+    close: null,
+    session_date: null,
+  }
+  const ledgerCalls = []
+  await fixtures(
+    page,
+    true,
+    [{ ...asset, close: 32 }, other],
+    {},
+    { onLedger: (call) => ledgerCalls.push(call) },
+  )
+  await page.goto('/carteira')
+  await expect(page.getByRole('heading', { name: 'Adicionar primeiro lançamento' })).toBeVisible()
+  expect(ledgerCalls).toHaveLength(0)
+  await expect(page.getByRole('button', { name: 'Informar posição inicial' })).toBeEnabled()
+
+  await page.getByRole('button', { name: 'Registrar compra' }).click()
+  const form = page.getByRole('dialog', { name: 'Adicionar lançamento' })
+  const picker = form.getByRole('combobox', { name: 'Ativo', exact: true })
+  await picker.fill('Petrobras')
+  await expect(form.getByRole('option', { name: /PETR4 Petrobras Ação/ })).toBeVisible()
+  await picker.press('ArrowDown')
+  await picker.press('Enter')
+  await expect(picker).toHaveValue('PETR4')
+  await form.getByLabel('Data').fill('2026-11-01')
   await form.getByLabel('Quantidade').fill('10')
-  await form.getByLabel('Preço médio (R$)').fill('100')
+  await form.getByLabel('Preço por unidade').fill('30')
+  await form.getByLabel('Taxas da operação').fill('2')
+  await expect(form.getByRole('status')).toContainText('302,00')
   await form.getByRole('button', { name: 'Salvar lançamento' }).click()
-  await expect(page.getByRole('cell', { name: 'Posição inicial' })).toBeVisible()
+
+  const summary = page.getByRole('definition').first()
+  await expect(summary).toContainText('320,00')
+  const group = page.getByRole('button', { name: /^Ação 1 ativo/ })
+  await expect(group).toHaveAttribute('aria-expanded', 'true')
+  const trigger = page.getByRole('button', { name: 'Ver posição de PETR4' })
+  await trigger.press('Enter')
+  const position = page.getByRole('dialog', { name: 'PETR4' })
+  await expect(position.getByText('Preço médio').locator('..')).toContainText('30,20')
+  await expect(position.getByText('Ganho/perda em aberto').locator('..')).toContainText('18,00')
+  await expect(position.getByText('Ganho/perda em aberto').locator('..')).toContainText('5,96%')
+  await expect(position.getByText('Fechamento').locator('..')).toContainText('01/12/2026')
+  await expect(position.getByRole('link', { name: 'Ver no mercado' })).toHaveAttribute(
+    'href',
+    '/mercado/PETR4',
+  )
+
+  async function add(kind, day, quantity, price, fees = '') {
+    await position.getByRole('button', { name: 'Adicionar lançamento' }).click()
+    await expect(picker).toHaveValue('PETR4')
+    await form.getByLabel('Tipo').selectOption(kind)
+    await form.getByLabel('Data').fill(day)
+    await form.getByLabel('Quantidade').fill(quantity)
+    await form.getByLabel('Preço por unidade').fill(price)
+    await form.getByLabel('Taxas da operação').fill(fees)
+  }
+
+  await add('buy', '2026-11-02', '1', '30')
+  await form.getByRole('button', { name: 'Salvar lançamento' }).click()
+  await expect(position.getByRole('row', { name: /02\/11\/2026.*Compra/ })).toBeVisible()
+  await position
+    .getByRole('row', { name: /02\/11\/2026.*Compra/ })
+    .getByRole('button', { name: 'Editar lançamento' })
+    .click()
+  const edit = page.getByRole('dialog', { name: 'Editar lançamento' })
+  await edit.getByLabel('Data').fill('2026-10-31')
+  await edit.getByRole('button', { name: 'Salvar lançamento' }).click()
+  await expect(position.getByRole('row', { name: /31\/10\/2026.*Compra/ })).toBeVisible()
+  await position
+    .getByRole('row', { name: /31\/10\/2026.*Compra/ })
+    .getByRole('button', { name: 'Excluir lançamento' })
+    .click()
+  await page
+    .getByRole('dialog', { name: 'Excluir lançamento' })
+    .getByRole('button', { name: 'Excluir lançamento' })
+    .click()
+  await expect(position.getByRole('row', { name: /31\/10\/2026.*Compra/ })).toHaveCount(0)
+
+  await add('sell', '2026-11-03', '4', '35', '1')
+  await expect(form.getByRole('status')).toContainText('139,00')
+  await form.getByRole('button', { name: 'Salvar lançamento' }).click()
+  await expect(position.getByText('Custo da posição').locator('..')).toContainText('181,20')
+  await expect(position.getByText('Resultado realizado').locator('..')).toContainText('18,20')
+  await position.getByRole('button', { name: 'Adicionar lançamento' }).click()
+  await form.getByLabel('Tipo').selectOption('dividend')
+  await form.getByLabel('Data').fill('2026-11-04')
+  await form.getByLabel('Valor líquido recebido').fill('5')
+  await expect(form.getByRole('status')).toContainText('5,00')
+  await form.getByRole('button', { name: 'Salvar lançamento' }).click()
+  await expect(position.getByRole('row', { name: /Dividendo.*5,00/ })).toBeVisible()
+  await position.getByRole('button', { name: 'Fechar posição' }).press('Escape')
+  await expect(position).toBeHidden()
+  await expect(trigger).toBeFocused()
+
   await page.getByRole('button', { name: 'Adicionar lançamento' }).click()
-  await form.getByRole('combobox', { name: 'Ativo', exact: true }).selectOption(asset.id)
-  await form.getByRole('combobox', { name: 'Tipo', exact: true }).selectOption('sell')
-  await form.getByLabel('Quantidade').fill('5')
-  await form.getByLabel('Preço por unidade (R$)').fill('120')
+  await picker.fill('FIXT11')
+  await form.getByRole('option', { name: /FIXT11/ }).click()
+  await form.getByLabel('Tipo').selectOption('opening')
+  await form.getByLabel('Quantidade').fill('2')
+  await form.getByLabel('Preço médio').fill('50')
+  await expect(form.getByRole('status')).toContainText('100,00')
   await form.getByRole('button', { name: 'Salvar lançamento' }).click()
-  await expect(page.getByRole('cell', { name: 'Venda' })).toBeVisible()
-  await page.getByRole('button', { name: 'Adicionar lançamento' }).click()
-  await form.getByRole('combobox', { name: 'Ativo', exact: true }).selectOption(asset.id)
-  await form.getByRole('combobox', { name: 'Tipo', exact: true }).selectOption('dividend')
-  await form.getByLabel('Valor líquido recebido (R$)').fill('25,01')
+  await expect(page.getByText('Subtotal cotado', { exact: true })).toBeVisible()
+  await expect(page.getByText('1 de 2 posições cotadas')).toBeVisible()
+  await expect(group).toHaveAttribute('aria-expanded', 'true')
+  const fii = page.getByRole('button', { name: /^FII 1 ativo/ })
+  await fii.press('Space')
+  await page.getByRole('button', { name: 'Ver posição de FIXT11' }).click()
+  const fund = page.getByRole('dialog', { name: 'FIXT11' })
+  await expect(fund.getByText('Custo da posição').locator('..')).toContainText('100,00')
+  await expect(fund.getByText('Valor atual').locator('..')).toContainText('—')
+  await fund.getByRole('button', { name: 'Fechar posição' }).click()
+
+  await trigger.click()
+  await add('sell', '2026-11-05', '6', '40')
   await form.getByRole('button', { name: 'Salvar lançamento' }).click()
-  await expect(page.getByRole('cell', { name: 'Dividendo' })).toBeVisible()
-  await expect(page.getByText('Proventos recebidos').locator('..')).toContainText('25,01')
+  await expect(position.getByText('Resultado realizado').locator('..')).toContainText('77,00')
+  await position.getByRole('button', { name: 'Fechar posição' }).click()
+  await expect(page.getByText('0 de 1 posições cotadas')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('0 de 1 posições cotadas')).toBeVisible()
+  await expect(page.getByText('Resultado realizado').locator('..')).toContainText('77,00')
+  await expect(page.getByText('Proventos recebidos').locator('..')).toContainText('5,00')
+  await page.getByRole('button', { name: 'Ver todos os lançamentos de proventos' }).click()
+  await expect(page.getByRole('combobox', { name: 'Tipo', exact: true })).toHaveValue('income')
+  await page.getByRole('button', { name: 'Ver posição de PETR4' }).click()
+  await expect(position.getByRole('row', { name: /Venda.*240,00/ })).toBeVisible()
+  await expect(position.getByText('Quantidade').first().locator('..')).toContainText('0')
+})
+
+test('pagina mais de mil lançamentos sem bloquear o resumo e abre os filtros de proventos', async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date('2026-12-04T04:00:00Z'))
+  const entry = {
+    instrument_id: asset.id,
+    entry_type: 'dividend',
+    entry_date: '2026-11-29',
+    quantity: null,
+    unit_price: null,
+    fees: 0,
+    cash_amount: 5,
+  }
+  const entries = Array.from({ length: 1004 }, (_, id) => ({ ...entry, id: String(id) }))
+  entries.push({ ...entry, id: 'old', entry_date: '2026-08-01' })
+  const calls = []
+  await fixtures(
+    page,
+    true,
+    [asset],
+    {},
+    {
+      entries,
+      onLedger: (call) => calls.push(call),
+      positions: [
+        { instrument_id: asset.id, quantity: '0', cost: '0', realized: '18.20', income: '5025' },
+      ],
+      income: {
+        total: 5025,
+        recent: 5025,
+        months: [{ month: '2026-08-01', amount: 5 }],
+        assets: [{ instrument_id: asset.id, amount: 5025 }],
+      },
+      history: [
+        {
+          month: '2026-11-01',
+          cost: 302,
+          market_value: 320,
+          open_positions: 2,
+          priced_positions: 1,
+          stale_positions: 1,
+        },
+      ],
+    },
+  )
+  await page.goto('/carteira')
+  await expect(page.getByText('Sua carteira está sem posições abertas.')).toBeVisible()
+  await expect(page.getByText('Resultado realizado').locator('..')).toContainText('18,20')
+  expect(calls).toHaveLength(0)
+  await page.getByRole('button', { name: 'Ver lançamentos', exact: true }).click()
+  await expect(page.getByText('Página 1 de 51')).toBeVisible()
+  await page.getByRole('button', { name: 'Próxima' }).click()
+  await expect(page.getByText('Página 2 de 51')).toBeVisible()
+  await expect.poll(() => calls.map((call) => call.offset)).toContain(20)
+  expect(calls.every((call) => call.limit === 20)).toBe(true)
+  await page.getByRole('button', { name: 'Ver posição de PETR4' }).first().click()
+  const position = page.getByRole('dialog', { name: 'PETR4' })
+  await expect(position.getByText('Página 1 de 51')).toBeVisible()
+  await expect.poll(() => calls.some((call) => call.id === asset.id)).toBe(true)
+  await position.getByRole('button', { name: 'Fechar posição' }).click()
+
+  await page.getByRole('button', { name: 'Proventos', exact: true }).click()
+  await page.getByRole('button', { name: /ago.*5,00/i }).click()
+  await expect(page.getByLabel('De', { exact: true })).toHaveValue('2026-08-01')
+  await expect(page.getByLabel('Até', { exact: true })).toHaveValue('2026-08-31')
+  await expect(page.getByRole('row', { name: /01\/08\/2026.*Dividendo/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Proventos', exact: true }).click()
+  await page.getByRole('button', { name: /PETR4.*5\.025,00/ }).click()
+  await expect(page.getByRole('combobox', { name: 'Ativo', exact: true })).toHaveValue('PETR4')
+
+  await page.getByRole('button', { name: 'Evolução patrimonial', exact: true }).click()
+  await expect(page.getByRole('row', { name: /320,00.*Parcial.*1 de 2 cotadas/ })).toBeVisible()
 })
 
 test('tema escuro persiste após recarregar', async ({ page }) => {
@@ -316,15 +556,18 @@ test('linha abre o ativo e gráfico compara dois pontos em ambas as direções',
 test('modal mantém busca em uma linha e ações acessíveis', async ({ page }) => {
   await fixtures(page, true)
   await page.goto('/carteira')
-  await page.getByRole('button', { name: 'Adicionar lançamento' }).click()
+  await page.getByRole('button', { name: 'Informar posição inicial' }).click()
   const dialog = page.getByRole('dialog')
-  const search = dialog.getByRole('searchbox')
+  const search = dialog.getByRole('combobox', { name: 'Ativo', exact: true })
   const bounds = await search.boundingBox()
-  const wrapper = await search.locator('..').boundingBox()
-  expect(wrapper.height).toBeLessThan(60)
+  const picker = search.locator('..')
+  const wrapper = await picker.boundingBox()
+  expect(bounds.height).toBeLessThan(48)
   expect(bounds.width).toBeGreaterThan(wrapper.width / 2)
   await search.fill('Petrobras')
-  await dialog.getByRole('combobox', { name: 'Tipo', exact: true }).selectOption('opening')
+  await expect(dialog.getByRole('option', { name: /PETR4 Petrobras Ação/ })).toBeVisible()
+  expect((await picker.boundingBox()).height).toBe(wrapper.height)
+  await expect(dialog.getByRole('combobox', { name: 'Tipo', exact: true })).toHaveValue('opening')
   await expect(dialog.getByText('Já tinha este ativo?', { exact: false })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Salvar lançamento' })).toBeInViewport()
   await dialog.getByRole('button', { name: 'Fechar', exact: true }).click()

@@ -13,7 +13,7 @@ npm run lint
 npm run build
 ```
 
-O Playwright precisa do Chromium, instalado com `npx playwright install chromium`. O teste SQL usa PostgreSQL via PGlite com dois usuários. Os testes de interface simulam a fronteira HTTP do Supabase e o teste OAuth real depende do ambiente publicado.
+O Playwright precisa do Chromium, instalado com `npx playwright install chromium`. Os testes SQL usam PostgreSQL via PGlite e verificam o isolamento entre contas. Os testes de interface simulam a fronteira HTTP do Supabase e o teste OAuth real depende do ambiente publicado.
 
 ## Supabase e Vercel
 
@@ -62,6 +62,10 @@ O GitHub Actions usa a variável `SUPABASE_URL` e o segredo `SUPABASE_SECRET_KEY
 
 Os logos são carregados por ticker pelo CDN público `icons.brapi.dev`, documentado no campo `logourl` da [brapi](https://brapi.dev/docs/acoes). Não exige chave na interface; a cobertura depende do provedor. Imagens ausentes usam a sigla do ativo. O catálogo atual e as fontes de cotações não trazem logos.
 
-A linha inteira abre a ficha, e a estrela bloqueia a propagação do clique. A carteira usa uma única ação “Adicionar lançamento”; o tipo “Posição inicial” cadastra um saldo já existente, enquanto Compra/Venda registram operações e os demais tipos registram proventos.
+A linha inteira abre a ficha, e a estrela bloqueia a propagação do clique.
+
+Na carteira, registre a primeira compra ou informe um saldo existente. Os grupos de posições mostram o subtotal cotado e o peso sobre o valor coberto. “Ver posição” abre os saldos e os lançamentos do ativo, e “Ver no mercado” abre a ficha pública. A seção Lançamentos pagina no servidor por ativo, tipo e período. Os totais de Proventos abrem essa seção com os filtros correspondentes.
+
+A Evolução patrimonial mostra até 12 meses completos por período. O custo reflete as operações registradas até o fim de cada mês. O valor de mercado usa os fechamentos disponíveis até a mesma data e indica quantas posições tiveram cotação, inclusive quando foi necessário usar um fechamento anterior ao mês.
 
 O gráfico de fechamentos permite arrastar entre dois pontos para calcular `(preço final / preço inicial - 1) × 100`, inclusive em sentido inverso. Enter marca o início, as setas navegam e Esc limpa a comparação. A série disponível continua limitada ao histórico importado; sem esse histórico, a ficha abre o intradiário do TradingView, que tem a ferramenta Medir na barra lateral. Os testes de interface usam dados e respostas simulados, sem gravar na carteira real.

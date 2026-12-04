@@ -14,19 +14,26 @@ export const useMarket = defineStore('market', () => {
   const pinBusy = ref<string[]>([])
   const auth = useAuth()
   let fetched = 0
+  let pending: Promise<void> | undefined
 
   async function load(force = false) {
-    if (loading.value || (!force && Date.now() - fetched < 60_000)) return
+    if (pending) return pending
+    if (!force && Date.now() - fetched < 60_000) return
     loading.value = true
     error.value = false
-    try {
-      assets.value = await listAssets()
-      fetched = Date.now()
-    } catch {
-      error.value = true
-    } finally {
-      loading.value = false
-    }
+    pending = listAssets()
+      .then((result) => {
+        assets.value = result
+        fetched = Date.now()
+      })
+      .catch(() => {
+        error.value = true
+      })
+      .finally(() => {
+        loading.value = false
+        pending = undefined
+      })
+    return pending
   }
 
   watch(

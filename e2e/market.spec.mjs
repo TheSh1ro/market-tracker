@@ -19,7 +19,7 @@ const asset = {
   active: true,
 }
 async function fixtures(page, signedIn = false, assets = [asset], quotes = {}, portfolio = {}) {
-  let pinned = false
+  const pinned = new Set()
   let entries = portfolio.entries ?? []
   await page.route('https://brapi.dev/api/quote/**', (route) => {
     const list = route.request().url().includes('/list?')
@@ -72,9 +72,10 @@ async function fixtures(page, signedIn = false, assets = [asset], quotes = {}, p
           ]
     }
     if (endpoint === 'watchlist_items') {
-      if (request.method() === 'POST') pinned = true
-      if (request.method() === 'DELETE') pinned = false
-      data = pinned ? [{ instrument_id: asset.id }] : []
+      if (request.method() === 'POST') pinned.add(request.postDataJSON().instrument_id)
+      if (request.method() === 'DELETE')
+        pinned.delete(url.searchParams.get('instrument_id').slice(3))
+      data = Array.from(pinned, (instrument_id) => ({ instrument_id }))
     }
     if (endpoint === 'portfolio_entries') {
       const offset = Number(url.searchParams.get('offset') ?? 0)
@@ -288,13 +289,54 @@ test('exibe cotações com atraso, janelas com dados e amplitude e reserva o esp
 test('conta fixa e desafixa um ativo pelo mercado', async ({ page }) => {
   await fixtures(page, true)
   await page.goto('/mercado')
+  const preview = page.getByRole('region', { name: 'Ativos fixados', exact: true })
+  await expect(preview).toHaveCount(0)
   await page.getByRole('button', { name: 'Fixar PETR4' }).click()
   await expect(page.getByRole('button', { name: 'Desafixar PETR4' })).toBeVisible()
+  await expect(preview.getByRole('link', { name: /PETR4/ })).toBeVisible()
   await expect(page).toHaveURL(/\/mercado$/)
   await page.getByRole('button', { name: 'Fixados' }).click()
   await expect(page.getByRole('link', { name: 'PETR4 Petrobras', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Desafixar PETR4' }).click()
   await expect(page.getByRole('link', { name: 'PETR4 Petrobras', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Ativos', exact: true }).click()
+  await expect(preview).toHaveCount(0)
+})
+
+test('abertura do site destaca fixados de todas as classes antes dos rankings', async ({
+  page,
+}) => {
+  const funds = Array.from({ length: 7 }, (_, index) => ({
+    ...asset,
+    id: `a83da039-e974-4101-bbf0-ca0aa2e9378${index}`,
+    symbol: `FII${index}11`,
+    name: `Fundo de Teste ${index}`,
+    kind: 'fii',
+    change_pct: -2,
+  }))
+  await fixtures(page, true, [asset, ...funds])
+  await page.route('**/rest/v1/watchlist_items?*', (route) =>
+    route.fulfill({ json: funds.map((fund) => ({ instrument_id: fund.id })) }),
+  )
+  await page.goto('/')
+  await expect(page).toHaveURL(/\/mercado$/)
+  const preview = page.getByRole('region', { name: 'Ativos fixados', exact: true })
+  const rankings = page.getByRole('region', { name: 'Destaques das ações' })
+  const fund = preview.getByRole('link', { name: /FII011/ })
+  await expect(fund).toBeInViewport()
+  await expect(fund).toContainText('R$ 120,00')
+  await expect(fund).toContainText('-2,00%')
+  await expect(rankings).toBeVisible()
+  expect((await preview.boundingBox()).y).toBeLessThan((await rankings.boundingBox()).y)
+  await expect(preview.getByRole('link')).toHaveCount(6)
+  await preview.getByRole('button', { name: 'Ver todos (7)' }).click()
+  await expect(preview.getByRole('link')).toHaveCount(7)
+  await preview.getByRole('button', { name: 'Mostrar menos' }).click()
+  await expect(preview.getByRole('link')).toHaveCount(6)
+  await page.reload()
+  await expect(fund).toBeVisible()
+  await fund.click()
+  await expect(page).toHaveURL(/\/mercado\/FII011$/)
 })
 
 test('registra a primeira compra e confere posição, edição retroativa e venda total', async ({

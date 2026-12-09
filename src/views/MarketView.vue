@@ -52,6 +52,8 @@ const order = ref<'relevance' | `${SortKey}:${Direction}`>('volume:desc')
 const weekStatus = ref<'loading' | 'error' | null>(null)
 const tab = ref<'all' | 'pinned'>('all')
 const searching = computed(() => Boolean(query.value.trim()))
+const pinnedPreviewLimit = 6
+const showAllPinned = ref(false)
 const visibleCount = ref(20)
 const chartMode = ref<'intraday' | 'daily'>('intraday')
 const bars = ref<Bar[]>([])
@@ -216,6 +218,22 @@ const rankings = computed(() => {
   ].filter((ranking) => ranking.assets.length)
 })
 
+const pinnedAssets = computed(() => {
+  if (!market.pinned.length) return []
+  const assetsById = new Map(market.assets.map((asset) => [asset.id, asset]))
+  return market.pinned.flatMap((id) => assetsById.get(id) ?? [])
+})
+const showPinnedPreview = computed(
+  () =>
+    Boolean(auth.user) && !searching.value && tab.value === 'all' && pinnedAssets.value.length > 0,
+)
+const pinnedPreview = computed(() => {
+  if (!showPinnedPreview.value) return []
+  const assets = showAllPinned.value
+    ? pinnedAssets.value
+    : pinnedAssets.value.slice(0, pinnedPreviewLimit)
+  return assets.map((asset) => marketRow(asset, latest.value, snapshot.value, []))
+})
 const pool = computed(() =>
   market.assets.filter(
     (asset) =>
@@ -262,7 +280,16 @@ const historyAssets = computed(() =>
     ? results.value.filter((asset) => asset.close !== null)
     : rows.value.map((row) => row.asset),
 )
-const hasDelayedQuotes = computed(() => rows.value.some((row) => row.quote))
+const hasDelayedQuotes = computed(
+  () => rows.value.some((row) => row.quote) || pinnedPreview.value.some((row) => row.quote),
+)
+
+watch(
+  () => auth.user?.id,
+  () => {
+    showAllPinned.value = false
+  },
+)
 
 watch([searching, tab], () => {
   const browsing = !searching.value && tab.value === 'all'
@@ -388,6 +415,52 @@ watch(
     <p v-if="!supabase" class="notice demo-notice">
       <strong>Demonstração</strong> Os valores desta tela são ilustrativos.
     </p>
+
+    <section v-if="showPinnedPreview" class="pinned-preview" aria-labelledby="pinned-preview-title">
+      <div class="pinned-preview-heading">
+        <h2 id="pinned-preview-title"><Star :size="18" aria-hidden="true" /> Ativos fixados</h2>
+        <UiButton
+          v-if="pinnedAssets.length > pinnedPreviewLimit"
+          variant="ghost"
+          :aria-expanded="showAllPinned"
+          aria-controls="pinned-preview-list"
+          @click="showAllPinned = !showAllPinned"
+        >
+          {{ showAllPinned ? 'Mostrar menos' : 'Ver todos (' + pinnedAssets.length + ')' }}
+        </UiButton>
+      </div>
+      <ul id="pinned-preview-list" class="pinned-preview-list" role="list">
+        <li v-for="row in pinnedPreview" :key="row.asset.id">
+          <RouterLink :to="'/mercado/' + row.asset.symbol" class="pinned-preview-card">
+            <AssetMark :asset="row.asset" />
+            <span class="pinned-preview-identity">
+              <strong>{{ row.asset.symbol }}</strong>
+              <small :title="row.asset.name">{{ row.asset.name }}</small>
+            </span>
+            <span class="pinned-preview-quote">
+              <span>
+                <strong>{{ quotePrice(row.price) }}</strong>
+                <small v-if="row.reference" :title="row.reference.title">{{
+                  row.reference.label
+                }}</small>
+              </span>
+              <span
+                class="pinned-preview-movement"
+                :class="{
+                  positive: (row.changeDay ?? 0) > 0,
+                  negative: (row.changeDay ?? 0) < 0,
+                  muted: row.changeDay === null,
+                }"
+                title="Variação em relação ao fechamento do pregão anterior"
+              >
+                <strong>{{ pct(row.changeDay) }}</strong>
+                <small>24h</small>
+              </span>
+            </span>
+          </RouterLink>
+        </li>
+      </ul>
+    </section>
 
     <section v-if="latest && !searching && tab === 'all'" aria-labelledby="market-rankings-title">
       <div class="rankings-heading">
@@ -895,3 +968,87 @@ watch(
     </template>
   </div>
 </template>
+
+<style scoped>
+.pinned-preview {
+  margin-bottom: 28px;
+}
+.pinned-preview-heading,
+.pinned-preview-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pinned-preview-heading {
+  justify-content: space-between;
+  min-height: 32px;
+  margin-bottom: 10px;
+}
+.pinned-preview-heading svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.pinned-preview-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 212px), 1fr));
+  gap: 10px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.pinned-preview-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  height: 100%;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  color: var(--text);
+  text-decoration: none;
+}
+.pinned-preview-card:hover {
+  background: var(--surface-hover);
+}
+.pinned-preview-card:hover .pinned-preview-identity strong {
+  text-decoration: underline;
+}
+.pinned-preview-card small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+.pinned-preview-identity small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pinned-preview-quote {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pinned-preview-movement {
+  text-align: right;
+}
+.pinned-preview-movement.positive {
+  color: var(--positive);
+}
+.pinned-preview-movement.negative {
+  color: var(--negative);
+}
+@media (max-width: 540px) {
+  .pinned-preview-list {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 165px), 1fr));
+  }
+}
+</style>
